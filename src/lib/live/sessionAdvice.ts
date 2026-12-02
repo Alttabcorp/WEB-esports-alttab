@@ -1,4 +1,5 @@
 import {
+  existingPlayerRiotMatchIds,
   findPlayerByPuuid,
   getAppProfile,
   getDayLpByQueue,
@@ -79,6 +80,8 @@ export type SessionAdvice = {
     queueLabel: string | null;
     soloDelta: number | null;
     flexDelta: number | null;
+    /** Elo atrás das partidas do dia — sync em Config. */
+    snapshotStale: boolean;
   };
   sessionEv: SessionEvResult;
   nextPlan: {
@@ -157,6 +160,27 @@ function currentSession(games: Chrono[], now: number): Chrono[] {
   return session;
 }
 
+function matchIdNumeric(id: string): number {
+  const part = id.split("_").pop() ?? id;
+  const n = Number(part);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function mergeNewestFirst(a: string[], b: string[]): string[] {
+  const seen = new Set<string>();
+  return [...a, ...b]
+    .filter((id) => {
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    })
+    .sort((x, y) => matchIdNumeric(y) - matchIdNumeric(x));
+}
+
+/**
+ * Puxa até 5 ranked recentes (Solo+Flex). Upsert — sem duplicar.
+ * `synced` só se entrou vínculo novo para o player (não só re-ler DB).
+ */
 async function trySyncLatestMatch(
   platform: PlatformRegion,
   puuid: string,
@@ -165,35 +189,57 @@ async function trySyncLatestMatch(
   const client = getRiotClient();
   const routing = resolveRouting(platform);
   try {
-    const ids = await client.getMatchIdsByPuuid(routing, puuid, {
-      start: 0,
-      count: 3,
-      queue: 420,
-    });
-    const flex = await client.getMatchIdsByPuuid(routing, puuid, {
-      start: 0,
-      count: 2,
-      queue: 440,
-    });
-    const merged = [...new Set([...ids, ...flex])];
-    const matches: MatchDto[] = [];
+    const [solo, flex] = await Promise.all([
+      client.getMatchIdsByPuuid(routing, puuid, {
+        start: 0,
+        count: 3,
+        queue: 420,
+      }),
+      client.getMatchIdsByPuuid(routing, puuid, {
+        start: 0,
+        count: 2,
+        queue: 440,
+      }),
+    ]);
+    const merged = mergeNewestFirst(solo, flex).slice(0, 5);
+    if (merged.length === 0) return { match: null, synced: false };
 
-    for (const matchId of merged.slice(0, 5)) {
-      let match = await getCachedMatch(matchId);
-      if (!match) match = await getMatchFromDb(matchId);
-      if (!match) {
-        match = await client.getMatch(routing, matchId);
-        await setCachedMatch(matchId, match);
+    const already = await existingPlayerRiotMatchIds(playerId, merged);
+    const toFetch = merged.filter((id) => !already.has(id));
+    // Sempre revalida o mais novo (pode ter acabado de indexar na Riot).
+    const newestId = merged[0];
+    if (newestId && !toFetch.includes(newestId)) {
+      toFetch.unshift(newestId);
+    }
+
+    const matches: MatchDto[] = [];
+    for (const matchId of [...new Set(toFetch)].slice(0, 5)) {
+      try {
+        let match = await getCachedMatch(matchId);
+        if (!match) match = await getMatchFromDb(matchId);
+        if (!match) {
+          match = await client.getMatch(routing, matchId);
+          await setCachedMatch(matchId, match);
+        }
+        matches.push(match);
+      } catch {
+        // Match-V5 ainda sem índice — tenta os outros IDs.
       }
-      matches.push(match);
     }
 
     if (matches.length === 0) return { match: null, synced: false };
-    await persistMatchesForPlayer(playerId, puuid, matches);
+    const { newRiotMatchIds } = await persistMatchesForPlayer(
+      playerId,
+      puuid,
+      matches,
+    );
     const newest = [...matches].sort(
       (a, b) => b.info.gameCreation - a.info.gameCreation,
     )[0];
-    return { match: newest, synced: true };
+    return {
+      match: newest,
+      synced: newRiotMatchIds.length > 0,
+    };
   } catch {
     return { match: null, synced: false };
   }
@@ -203,6 +249,7 @@ async function refreshRankSnapshot(
   platform: PlatformRegion,
   puuid: string,
   playerId: string,
+  options?: { force?: boolean },
 ): Promise<{
   active: DayLpSummary;
   solo: DayLpSummary;
@@ -211,7 +258,9 @@ async function refreshRankSnapshot(
   try {
     const client = getRiotClient();
     const ranked = await client.getLeagueEntriesByPuuid(platform, puuid);
-    await recordRankSnapshots(playerId, ranked, "session-advice");
+    await recordRankSnapshots(playerId, ranked, "session-advice", {
+      force: options?.force === true,
+    });
     await db.player.update({
       where: { id: playerId },
       data: { rankedJson: ranked as unknown as Prisma.InputJsonValue },
@@ -254,7 +303,9 @@ export async function buildSessionAdvice(
 
   let lpByQueue: Awaited<ReturnType<typeof refreshRankSnapshot>> = null;
   if (player) {
-    lpByQueue = await refreshRankSnapshot(platform, puuid, player.id);
+    lpByQueue = await refreshRankSnapshot(platform, puuid, player.id, {
+      force: syncedNewMatch,
+    });
     if (lpByQueue && (preferQueue === "solo" || preferQueue === "flex")) {
       lpByQueue = {
         ...lpByQueue,
@@ -617,6 +668,7 @@ export async function buildSessionAdvice(
       queueLabel,
       soloDelta: lpByQueue?.solo.lpDelta ?? null,
       flexDelta: lpByQueue?.flex.lpDelta ?? null,
+      snapshotStale: Boolean(lpSummary?.snapshotStale),
     },
     sessionEv,
     nextPlan: {

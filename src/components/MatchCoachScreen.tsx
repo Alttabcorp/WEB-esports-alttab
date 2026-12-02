@@ -31,6 +31,7 @@ import { ConfidenceBadge } from "./ConfidenceBadge";
 import { DecisionCard } from "./DecisionCard";
 import { RunePageIcons } from "./RunePageIcons";
 import { SessionAdviceAlert } from "./SessionAdviceAlert";
+import { StaleLpHint } from "./StaleLpHint";
 import { Button, EmptyState, Stat } from "@/components/ui";
 
 type Props = {
@@ -157,7 +158,10 @@ export function MatchCoachScreen({
   const [adapt, setAdapt] = useState<AdaptTips | null>(null);
   const [savedBuilds, setSavedBuilds] = useState<SavedChampionBuildView[]>([]);
   const [uiPhase, setUiPhase] = useState<UiPhase>("idle");
+  const [postGamePollExhausted, setPostGamePollExhausted] = useState(false);
   const wasInGame = useRef(false);
+  /** matchId conhecido ao entrar no pós — para detectar partida nova indexada. */
+  const postGameBaselineMatchId = useRef<string | null | undefined>(undefined);
   const adviceForEnd = useRef(false);
   const lastBoard = useRef("");
   const lastAdaptKey = useRef("");
@@ -183,16 +187,20 @@ export function MatchCoachScreen({
     [idToKey, keyToId],
   );
 
-  const fetchAdvice = useCallback(async () => {
+  const fetchAdvice = useCallback(async (): Promise<SessionAdvice | null> => {
     try {
       const res = await fetch(
         `/api/live/session-advice?region=${encodeURIComponent(platform)}&puuid=${encodeURIComponent(puuid)}&phase=postGame`,
       );
       const data = (await res.json()) as { advice?: SessionAdvice };
-      if (res.ok && data.advice) setAdvice(data.advice);
+      if (res.ok && data.advice) {
+        setAdvice(data.advice);
+        return data.advice;
+      }
     } catch {
       // best-effort
     }
+    return null;
   }, [platform, puuid]);
 
   const fetchIdleAdvice = useCallback(async () => {
@@ -338,6 +346,63 @@ export function MatchCoachScreen({
     }
     setUiPhase("idle");
   }, [lcd, fetchAdvice]);
+
+  // Pós-jogo: Riot Match-V5 atrasa — poll até matchId mudar ou win preenchido na nova.
+  useEffect(() => {
+    if (uiPhase !== "postGame") {
+      postGameBaselineMatchId.current = undefined;
+      setPostGamePollExhausted(false);
+      return;
+    }
+    let cancelled = false;
+    let attempts = 0;
+    const maxAttempts = 10;
+    let done = false;
+
+    const tick = async () => {
+      if (cancelled || done || attempts >= maxAttempts) return;
+      attempts += 1;
+      const a = await fetchAdvice();
+      if (cancelled) return;
+
+      if (a?.syncedNewMatch) {
+        done = true;
+        setPostGamePollExhausted(false);
+        return;
+      }
+
+      if (postGameBaselineMatchId.current === undefined) {
+        postGameBaselineMatchId.current = a?.lastGame?.matchId ?? null;
+      }
+
+      const matchChanged =
+        a?.lastGame?.matchId != null &&
+        a.lastGame.matchId !== postGameBaselineMatchId.current;
+      const winOnNew =
+        matchChanged && a?.lastGame?.win != null;
+      const recentFilled =
+        matchChanged &&
+        a?.lastGame?.minutesAgo != null &&
+        a.lastGame.minutesAgo <= 25;
+
+      if (winOnNew || recentFilled) {
+        done = true;
+        setPostGamePollExhausted(false);
+        return;
+      }
+
+      if (attempts >= maxAttempts) {
+        setPostGamePollExhausted(true);
+      }
+    };
+
+    void tick();
+    const id = window.setInterval(() => void tick(), 30_000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(id);
+    };
+  }, [uiPhase, fetchAdvice]);
 
   useEffect(() => {
     void refreshLcd();
@@ -626,7 +691,7 @@ export function MatchCoachScreen({
             ]
           : [
               {
-                label: "Abrir Hoje",
+                label: "Início",
                 href: prepHref,
                 kind: "primary" as const,
               },
@@ -740,101 +805,84 @@ export function MatchCoachScreen({
       </header>
 
       {uiPhase === "idle" ? (
-        <section className="coach-fade space-y-4">
-          {idleDecision ? (
-            <div className="space-y-3">
-              <DecisionCard
-                decision={idleDecision}
-                onAction={(label) => {
-                  if (label === "Recalcular") void fetchIdleAdvice();
-                }}
-              />
-              {idleAdvice ? (
-                <div className="flex flex-wrap gap-3 px-1 text-xs text-[var(--muted)]">
-                  <span>
-                    Hoje: {idleAdvice.today.wins}W {idleAdvice.today.losses}L
-                    {idleAdvice.today.games > 0
-                      ? ` · ${pct(idleAdvice.today.wr)}`
-                      : ""}
-                  </span>
-                  <span>
-                    Sessão: {idleAdvice.session.wins}W{" "}
-                    {idleAdvice.session.losses}L · próxima #
-                    {idleAdvice.session.nextIndex}
-                  </span>
-                  {idleAdvice.lp.delta != null ? (
-                    <span className="tabular font-semibold text-[var(--muted-strong)]">
-                      PDL {idleAdvice.lp.delta >= 0 ? "+" : ""}
-                      {idleAdvice.lp.delta}/{idleAdvice.lp.goal}
-                    </span>
-                  ) : null}
-                  {idleAdvice.nextPlan ? (
-                    <span className="text-[var(--alttab-soft)]">
-                      {idleAdvice.nextPlan.verb}
-                    </span>
-                  ) : null}
-                  {idleAdvice.bestWindowLabel ? (
-                    <span>
-                      Melhor horário: {idleAdvice.bestWindowLabel}
-                      {idleAdvice.inBestWindow ? " (agora)" : ""}
-                    </span>
-                  ) : null}
-                </div>
-              ) : null}
-              {idleAdvice && idleAdvice.reasons.length > 1 ? (
-                <details className="px-1">
-                  <summary className="cursor-pointer text-xs text-[var(--muted)] hover:text-[var(--foreground)]">
-                    Mais motivos ({idleAdvice.reasons.length})
-                  </summary>
-                  <ul className="mt-2 space-y-1 text-sm text-[var(--muted-strong)]">
-                    {idleAdvice.reasons.map((r) => (
-                      <li key={r}>• {r}</li>
-                    ))}
-                  </ul>
-                </details>
-              ) : null}
-            </div>
-          ) : (
-            <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-4 py-4">
-              <p className="data-label mb-1">Tomada de decisão</p>
-              <p className="text-sm text-[var(--muted-strong)]">
-                Avaliando PDL do dia, horário e se vale filar agora…
-              </p>
-            </section>
-          )}
-          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-6 py-8 shadow-[var(--shadow-sm)] sm:px-8">
-            <p className="max-w-lg text-base text-[var(--muted-strong)]">
-              Deixe esta tela no segundo monitor. Com o bridge aberto no PC do
-              LoL, a seleção e a partida entram sozinhas.
-            </p>
-            <div className="mt-6 flex flex-wrap gap-3">
-              {!bridgeOnline ? (
-                <EmptyState
-                  className="w-full border-[var(--warn)]/35 bg-amber-50"
-                  title="Bridge offline"
-                  description="Em Config baixe Atualizar-e-Iniciar.bat e rode no PC do jogo antes da fila."
-                  action={
-                    <Button href="/config" variant="secondary" size="sm">
-                      Configurar bridge
-                    </Button>
-                  }
-                />
-              ) : (
-                <p className="w-full text-sm text-[var(--success)]">
-                  Bridge online. Entre na fila — a fase muda automaticamente.
+        <section className="coach-fade space-y-3">
+          <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <p className="data-label">Sessão</p>
+                <p className="mt-0.5 text-sm font-semibold text-[var(--foreground)]">
+                  {idleDecision?.verb ?? "Aguardando conselho de sessão…"}
                 </p>
-              )}
+                <p className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-[var(--muted)]">
+                  {idleAdvice ? (
+                    <span className="tabular">
+                      PDL{" "}
+                      {idleAdvice.lp.delta == null
+                        ? "—"
+                        : `${idleAdvice.lp.delta >= 0 ? "+" : ""}${idleAdvice.lp.delta}`}
+                      /{idleAdvice.lp.goal}
+                      <StaleLpHint stale={idleAdvice.lp.snapshotStale} />
+                    </span>
+                  ) : null}
+                  <span
+                    className={
+                      bridgeOnline
+                        ? "text-[var(--success)]"
+                        : "text-[var(--warn)]"
+                    }
+                  >
+                    Bridge {bridgeOnline ? "online" : "offline"}
+                  </span>
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                <Button href={prepHref} size="sm">
+                  Início
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => void fetchIdleAdvice()}
+                >
+                  Recalcular
+                </Button>
+              </div>
             </div>
-            <p className="mt-6 text-xs text-[var(--muted)]">
-              LCU falhou?{" "}
-              <Link
-                href={draftHref}
-                className="text-[var(--alttab)] hover:underline"
-              >
-                Seleção manual (fallback)
-              </Link>
-            </p>
+            {idleAdvice?.lp.snapshotStale ? (
+              <StaleLpHint
+                stale
+                variant="banner"
+                className="mt-2"
+              />
+            ) : null}
           </div>
+          {!bridgeOnline ? (
+            <EmptyState
+              className="border-[var(--warn)]/35 bg-amber-50"
+              title="Bridge offline"
+              description="Em Config baixe Atualizar-e-Iniciar.bat e rode no PC do jogo antes da fila."
+              action={
+                <Button href="/config" variant="secondary" size="sm">
+                  Configurar bridge
+                </Button>
+              }
+            />
+          ) : (
+            <p className="px-1 text-sm text-[var(--muted-strong)]">
+              Bridge online. Entre na fila — a fase muda sozinha. Decisão
+              completa no Início.
+            </p>
+          )}
+          <p className="px-1 text-xs text-[var(--muted)]">
+            LCU falhou?{" "}
+            <Link
+              href={draftHref}
+              className="text-[var(--alttab)] hover:underline"
+            >
+              Seleção manual (fallback)
+            </Link>
+          </p>
         </section>
       ) : null}
 
@@ -1485,6 +1533,34 @@ export function MatchCoachScreen({
 
       {uiPhase === "postGame" ? (
         <div className="coach-fade space-y-4">
+          {postGamePollExhausted &&
+          (!advice?.syncedNewMatch || advice.lastGame.win == null) ? (
+            <div
+              className="rounded-[var(--radius)] border border-[var(--warn)]/35 bg-[var(--warn)]/10 px-3 py-2 text-sm"
+              role="status"
+            >
+              <p className="text-[var(--foreground)]">
+                Resultado ainda não indexado na Riot. Aguarde ou sincronize o
+                histórico.
+              </p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setPostGamePollExhausted(false);
+                    void fetchAdvice();
+                  }}
+                >
+                  Tentar de novo
+                </Button>
+                <Button href="/config" size="sm" variant="ghost">
+                  Sync em Config
+                </Button>
+              </div>
+            </div>
+          ) : null}
           {advice ? (
             <>
               <SessionAdviceAlert
@@ -1508,11 +1584,18 @@ export function MatchCoachScreen({
                   Meta +{advice.lp.goal}
                   {advice.lp.delta != null
                     ? ` · agora ${advice.lp.delta >= 0 ? "+" : ""}${advice.lp.delta}`
-                    : ""}
+                    : advice.lp.snapshotStale
+                      ? " · PDL?"
+                      : ""}
                   {advice.bestWindowLabel
                     ? ` · melhor bloco ${advice.bestWindowLabel}`
                     : ""}
                 </p>
+                <StaleLpHint
+                  stale={advice.lp.snapshotStale}
+                  variant="banner"
+                  className="mt-2"
+                />
                 <div className="mt-3 flex flex-wrap gap-2">
                   {advice.decision !== "stop" ? (
                     <Button href="/coach" size="sm">
