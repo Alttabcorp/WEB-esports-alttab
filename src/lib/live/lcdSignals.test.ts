@@ -23,6 +23,8 @@ function snap(partial: {
     currentGold: partial.gold ?? 1200,
     currentHealth: partial.hp ?? 1000,
     maxHealth: partial.maxHp ?? 1000,
+    armor: 50,
+    magicResist: 40,
     kills: partial.kills ?? 2,
     deaths: partial.deaths ?? 0,
     assists: partial.assists ?? 3,

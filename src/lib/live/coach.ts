@@ -1,15 +1,21 @@
 import {
   findPlayerByPuuid,
+  getAppProfile,
   getStoredMatchesForPlayer,
 } from "@/lib/db/persist";
 import { buildFingerprint } from "@/lib/stats/builds";
 import { extractRunesFromParticipant, parseRuneFingerprint } from "@/lib/stats/runes";
 import { normalizeRole, type RoleKey } from "@/lib/stats/roles";
 import { wilsonLowerBound, winRate } from "@/lib/stats/wilson";
-import { getRiotClient } from "@/lib/riot/client";
+import { getRiotClient, RiotApiError } from "@/lib/riot/client";
 import type { PlatformRegion } from "@/lib/riot/regions";
 import type { CurrentGameInfo, CurrentGameParticipant } from "@/lib/riot/types";
-import { RiotApiError } from "@/lib/riot/client";
+import { scoutLobby } from "@/lib/live/lobbyScout";
+import {
+  guessLanerFromHistory,
+  guessLanerFromTags,
+} from "@/lib/live/guessLaner";
+import { getChampionStatsCatalog, getDdragonVersion } from "@/lib/ddragon";
 
 export type LiveParticipantView = {
   puuid: string | null;
@@ -99,6 +105,8 @@ export type LiveGamePayload = {
   enemies: LiveParticipantView[];
   bans: { championId: number; teamId: number }[];
   tips: LiveCoachTips | null;
+  /** Elo do lobby (Spectator + League-V4). */
+  lobby: import("@/lib/live/lobbyScout").LobbyScout | null;
 };
 
 function toView(
@@ -236,13 +244,50 @@ async function buildPersonalTips(
   };
 }
 
-function guessEnemyLaner(
-  game: CurrentGameInfo,
-  me: CurrentGameParticipant,
-): CurrentGameParticipant | null {
-  // Spectator não manda teamPosition; heurística fraca: primeiro inimigo
-  // (melhor tip vem do histórico de matchup quando soubermos o champ).
-  const enemies = game.participants.filter((p) => p.teamId !== me.teamId);
+async function guessEnemyLaner(input: {
+  game: CurrentGameInfo;
+  me: CurrentGameParticipant;
+  playerId: string | null;
+  preferredRole: RoleKey;
+}): Promise<CurrentGameParticipant | null> {
+  const enemies = input.game.participants.filter(
+    (p) => p.teamId !== input.me.teamId,
+  );
+  if (enemies.length === 0) return null;
+
+  const enemyIds = enemies.map((e) => e.championId).filter((id) => id > 0);
+
+  if (input.playerId) {
+    const fromHist = await guessLanerFromHistory({
+      playerId: input.playerId,
+      preferredRole: input.preferredRole,
+      enemyChampionIds: enemyIds,
+    });
+    if (fromHist) {
+      const hit = enemies.find((e) => e.championId === fromHist);
+      if (hit) return hit;
+    }
+  }
+
+  try {
+    const version = await getDdragonVersion();
+    const catalog = await getChampionStatsCatalog(version);
+    const tagById = new Map(catalog.map((c) => [c.id, c.tags ?? []]));
+    const fromTags = guessLanerFromTags({
+      preferredRole: input.preferredRole,
+      enemies: enemies.map((e) => ({
+        championId: e.championId,
+        tags: tagById.get(e.championId) ?? [],
+      })),
+    });
+    if (fromTags) {
+      const hit = enemies.find((e) => e.championId === fromTags);
+      if (hit) return hit;
+    }
+  } catch {
+    // catalog offline — cai no fallback
+  }
+
   return enemies[0] ?? null;
 }
 
@@ -265,6 +310,7 @@ export async function getLiveCoachPayload(
         enemies: [],
         bans: [],
         tips: null,
+        lobby: null,
       };
     }
     throw error;
@@ -283,6 +329,7 @@ export async function getLiveCoachPayload(
       enemies: [],
       bans: [],
       tips: null,
+      lobby: null,
     };
   }
 
@@ -293,10 +340,20 @@ export async function getLiveCoachPayload(
   const enemies = game.participants
     .filter((p) => p.teamId !== meRaw.teamId)
     .map((p) => toView(p, puuid));
-  const enemyLanerRaw = guessEnemyLaner(game, meRaw);
-  const enemyLaner = enemyLanerRaw ? toView(enemyLanerRaw, puuid) : null;
 
   const player = await findPlayerByPuuid(puuid);
+  const appProfile = await getAppProfile();
+  const preferredRole = normalizeRole(
+    appProfile?.preferredRole ?? "MIDDLE",
+  ) as RoleKey;
+  const enemyLanerRaw = await guessEnemyLaner({
+    game,
+    me: meRaw,
+    playerId: player?.id ?? null,
+    preferredRole:
+      preferredRole === "UNKNOWN" ? ("MIDDLE" as RoleKey) : preferredRole,
+  });
+  const enemyLaner = enemyLanerRaw ? toView(enemyLanerRaw, puuid) : null;
   const notes: string[] = [];
   let tips: LiveCoachTips | null = null;
 
@@ -356,6 +413,31 @@ export async function getLiveCoachPayload(
     };
   }
 
+  let lobby: Awaited<ReturnType<typeof scoutLobby>> | null = null;
+  try {
+    const withPuuid = game.participants.filter(
+      (p): p is CurrentGameParticipant & { puuid: string } =>
+        Boolean(p.puuid),
+    );
+    if (withPuuid.length >= 2) {
+      lobby = await scoutLobby({
+        platform,
+        myPuuid: puuid,
+        participants: withPuuid.map((p) => ({
+          puuid: p.puuid,
+          championId: p.championId,
+          teamId: p.teamId,
+        })),
+      });
+      if (lobby.threatLevel !== "ok") {
+        notes.push(lobby.summary);
+        if (tips) tips = { ...tips, notes: [...notes] };
+      }
+    }
+  } catch {
+    lobby = null;
+  }
+
   return {
     inGame: true,
     game: {
@@ -376,6 +458,7 @@ export async function getLiveCoachPayload(
       teamId: b.teamId,
     })),
     tips,
+    lobby,
   };
 }
 

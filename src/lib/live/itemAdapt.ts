@@ -81,16 +81,32 @@ function priorityBoost(
   return boost;
 }
 
+export type PromoteStatTag = "Armor" | "SpellBlock" | "Health";
+
+function promoteTagBoost(
+  itemId: number,
+  promoteTag: PromoteStatTag | null | undefined,
+  byId: Map<number, ItemTagLite>,
+): number {
+  if (!promoteTag) return 0;
+  const itemTags = byId.get(itemId)?.tags ?? [];
+  return itemTags.includes(promoteTag) ? 2 : 0;
+}
+
 /**
  * Mantém itens já comprados na posição relativa; reordena só o sufixo
  * ainda não adquirido, priorizando pen/antiheal quando o inventário
  * inimigo pede — sem adicionar IDs novos.
+ *
+ * `preferPromoteTag` (eHP tip): promove levemente item da build com a tag
+ * Armor / SpellBlock / Health — ainda só IDs já presentes.
  */
 export function adaptBuildOrder(input: {
   buildItems: number[];
   ownedIds: Iterable<number>;
   enemyItemIds: Iterable<number>;
   catalog: Iterable<ItemTagLite>;
+  preferPromoteTag?: PromoteStatTag | null;
 }): { items: number[]; adapted: boolean; reason: string | null } {
   const items = input.buildItems.filter((id) => id > 0);
   if (items.length === 0) {
@@ -102,7 +118,9 @@ export function adaptBuildOrder(input: {
   );
   const byId = catalogMap(input.catalog);
   const enemyTags = collectTags(input.enemyItemIds, byId);
-  if (enemyTags.size === 0) {
+  const promoteTag = input.preferPromoteTag ?? null;
+
+  if (enemyTags.size === 0 && !promoteTag) {
     return { items: [...items], adapted: false, reason: null };
   }
 
@@ -119,7 +137,9 @@ export function adaptBuildOrder(input: {
   const scored = remaining.map((id, idx) => ({
     id,
     idx,
-    boost: priorityBoost(id, enemyTags, byId),
+    boost:
+      priorityBoost(id, enemyTags, byId) +
+      promoteTagBoost(id, promoteTag, byId),
   }));
   const anyBoost = scored.some((s) => s.boost > 0);
   if (!anyBoost) {
@@ -147,6 +167,9 @@ export function adaptBuildOrder(input: {
   if ([...enemyTags].some((t) => HEAL_TAGS.has(t))) {
     reasons.push("antiheal vs cura");
   }
+  if (promoteTag === "Armor") reasons.push("prioriza armadura (eHP)");
+  if (promoteTag === "SpellBlock") reasons.push("prioriza MR (eHP)");
+  if (promoteTag === "Health") reasons.push("prioriza vida (eHP)");
 
   return {
     items: next,

@@ -19,8 +19,16 @@ import {
   savedBuildToCandidate,
   toBuildCandidate,
 } from "@/lib/live/dynamicBuild";
+import {
+  evaluateEhpBalance,
+  inferDamageAxisFromItemTags,
+} from "@/lib/live/ehpBalance";
+import { guessLanerFromTags } from "@/lib/live/guessLanerTags";
 import { adaptBuildOrder } from "@/lib/live/itemAdapt";
-import { buildInGameDecision } from "@/lib/live/lcdSignals";
+import {
+  buildGoldGlance,
+  buildInGameDecision,
+} from "@/lib/live/lcdSignals";
 import type { SessionAdvice } from "@/lib/live/sessionAdvice";
 import type { DraftRecommendation } from "@/lib/stats/draft";
 import { evaluateDodgeAdvice } from "@/lib/stats/dodgeEv";
@@ -47,6 +55,8 @@ type Props = {
   runeCatalog: RuneCatalog;
   /** Catálogo DDragon (tags) para reordenação leve de itens. */
   itemCatalog?: ItemCatalogEntry[];
+  /** Tags por championId (Fighter/Mage/…) para auto-laner. */
+  championTags?: Record<number, string[]>;
   draftHref: string;
   prepHref?: string;
   timingHref?: string;
@@ -92,6 +102,81 @@ function phaseHeadline(phase: UiPhase): string {
     default:
       return "Aguardando";
   }
+}
+
+function lanerOverrideStorageKey(
+  puuid: string,
+  gameId: number | string | null | undefined,
+): string {
+  return `lol:laner-override:${puuid}:${gameId ?? "nogame"}`;
+}
+
+function formatSigned(n: number): string {
+  const rounded = Math.round(n);
+  return rounded > 0 ? `+${rounded}` : String(rounded);
+}
+
+function LobbyScoutPanel({
+  lobby,
+  ddragonVersion,
+  idToKey,
+  keyToId,
+}: {
+  lobby: NonNullable<LiveGamePayload["lobby"]>;
+  ddragonVersion: string;
+  idToKey: Record<number, string>;
+  keyToId: Record<string, number>;
+}) {
+  return (
+    <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div>
+          <p className="data-label">Lobby · elo inimigo</p>
+          <p className="mt-1 text-sm text-[var(--muted-strong)]">
+            {lobby.summary}
+            {lobby.myLabel ? ` · você ${lobby.myLabel}` : ""}
+          </p>
+        </div>
+        <span
+          className={`rounded-[var(--radius)] px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${
+            lobby.threatLevel === "danger"
+              ? "bg-[var(--danger)]/15 text-[var(--danger)]"
+              : lobby.threatLevel === "caution"
+                ? "bg-[var(--warn)]/15 text-[var(--warn)]"
+                : "bg-[var(--surface-2)] text-[var(--muted)]"
+          }`}
+        >
+          {lobby.threatLevel === "danger"
+            ? "Hostil"
+            : lobby.threatLevel === "caution"
+              ? "Atenção"
+              : "OK"}
+        </span>
+      </div>
+      <ul className="mt-3 flex flex-wrap gap-2">
+        {lobby.enemies.map((e) => (
+          <li
+            key={`lobby-${e.puuid}`}
+            className="flex items-center gap-2 rounded-[var(--radius)] bg-[var(--surface-2)] px-2 py-1.5"
+          >
+            <ChampionIcon
+              ddragonVersion={ddragonVersion}
+              championId={e.championId}
+              idToKey={idToKey}
+              keyToId={keyToId}
+              width={28}
+              height={28}
+              className="rounded"
+            />
+            <span className="text-xs font-medium text-[var(--foreground)]">
+              {e.label}
+              {e.wr != null ? ` · ${Math.round(e.wr * 100)}%` : ""}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
 }
 
 function ItemRow({
@@ -143,6 +228,7 @@ export function MatchCoachScreen({
   keyToId,
   runeCatalog,
   itemCatalog = [],
+  championTags = {},
   draftHref,
   prepHref = "/",
   timingHref,
@@ -166,6 +252,9 @@ export function MatchCoachScreen({
   const lastBoard = useRef("");
   const lastAdaptKey = useRef("");
   const lastSavedChamp = useRef(0);
+  const timelineBackfillDone = useRef(false);
+  /** Override manual do laner — null = auto. Persistido por partida. */
+  const [lanerOverrideId, setLanerOverrideId] = useState<number | null>(null);
 
   const champName = useCallback(
     (id: number) =>
@@ -347,6 +436,21 @@ export function MatchCoachScreen({
     setUiPhase("idle");
   }, [lcd, fetchAdvice]);
 
+  // Lazy timeline: 1× por sessão de pós-jogo (até 10 losses).
+  useEffect(() => {
+    if (uiPhase !== "postGame") {
+      timelineBackfillDone.current = false;
+      return;
+    }
+    if (timelineBackfillDone.current) return;
+    timelineBackfillDone.current = true;
+    void fetch("/api/live/timeline", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ region: platform, puuid, backfill: true }),
+    }).catch(() => undefined);
+  }, [uiPhase, platform, puuid]);
+
   // Pós-jogo: Riot Match-V5 atrasa — poll até matchId mudar ou win preenchido na nova.
   useEffect(() => {
     if (uiPhase !== "postGame") {
@@ -518,8 +622,8 @@ export function MatchCoachScreen({
     ? (lcd?.players ?? []).filter((p) => p.team !== mySide)
     : [];
 
-  const enemyLanerId = useMemo(() => {
-    // Prefer LCD draft role match (Spectator laner é frágil: enemies[0]).
+  const autoDetectedLanerId = useMemo(() => {
+    // Draft role → Spectator (histórico/tags no server) → tags locais → fallback.
     const role = (lcd?.draft?.myPosition || preferredRole) as RoleKey;
     const draftEnemy = lcd?.draft?.enemies.find(
       (e) =>
@@ -528,17 +632,28 @@ export function MatchCoachScreen({
     );
     if (draftEnemy?.championId) return draftEnemy.championId;
 
-    const liveLaner = enemyTeam.find((p) => {
-      const id = champIdFromName(p.championName);
-      return (
-        id > 0 &&
-        live?.enemyLaner?.championId != null &&
-        id === live.enemyLaner.championId
+    if (live?.enemyLaner?.championId) {
+      const inLcd = enemyTeam.find(
+        (p) => champIdFromName(p.championName) === live.enemyLaner!.championId,
       );
-    });
-    if (liveLaner) return champIdFromName(liveLaner.championName);
+      if (inLcd || enemyTeam.length === 0) return live.enemyLaner.championId;
+    }
 
-    if (live?.enemyLaner?.championId) return live.enemyLaner.championId;
+    const tagged = enemyTeam
+      .map((p) => {
+        const championId = champIdFromName(p.championName);
+        return {
+          championId,
+          tags: championTags[championId] ?? [],
+        };
+      })
+      .filter((e) => e.championId > 0);
+    const fromTags = guessLanerFromTags({
+      preferredRole: role === "UNKNOWN" ? preferredRole : role,
+      enemies: tagged,
+    });
+    if (fromTags) return fromTags;
+
     if (enemyTeam[0]) return champIdFromName(enemyTeam[0].championName);
     return null;
   }, [
@@ -548,7 +663,44 @@ export function MatchCoachScreen({
     preferredRole,
     enemyTeam,
     champIdFromName,
+    championTags,
   ]);
+
+  const gameId = live?.game?.gameId ?? null;
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    try {
+      const raw = sessionStorage.getItem(
+        lanerOverrideStorageKey(puuid, gameId),
+      );
+      if (raw == null || raw === "") {
+        setLanerOverrideId(null);
+        return;
+      }
+      const n = Number(raw);
+      setLanerOverrideId(Number.isFinite(n) && n > 0 ? n : null);
+    } catch {
+      setLanerOverrideId(null);
+    }
+  }, [puuid, gameId]);
+
+  const setLanerOverride = useCallback(
+    (id: number | null) => {
+      setLanerOverrideId(id);
+      try {
+        const key = lanerOverrideStorageKey(puuid, gameId);
+        if (id == null) sessionStorage.removeItem(key);
+        else sessionStorage.setItem(key, String(id));
+      } catch {
+        // sessionStorage indisponível
+      }
+      lastAdaptKey.current = "";
+    },
+    [puuid, gameId],
+  );
+
+  const enemyLanerId = lanerOverrideId ?? autoDetectedLanerId;
 
   const enemyLanerLabel = useMemo(() => {
     if (enemyLanerId) return idToKey[enemyLanerId] ?? "laner";
@@ -562,6 +714,29 @@ export function MatchCoachScreen({
       ) ?? enemyTeam[0];
     return (laner?.items ?? []).map((it) => it.itemID).filter((id) => id > 0);
   }, [enemyTeam, enemyLanerId, champIdFromName]);
+
+  const ehpBalance = useMemo(() => {
+    if (
+      !me ||
+      me.armor == null ||
+      me.magicResist == null ||
+      me.maxHealth <= 0
+    ) {
+      return null;
+    }
+    const tags = new Set<string>();
+    for (const id of enemyItemIds) {
+      const entry = itemCatalog.find((c) => c.id === id);
+      if (!entry) continue;
+      for (const t of entry.tags) tags.add(t);
+    }
+    return evaluateEhpBalance({
+      maxHealth: me.maxHealth,
+      armor: me.armor,
+      magicResist: me.magicResist,
+      axis: inferDamageAxisFromItemTags(tags),
+    });
+  }, [me, enemyItemIds, itemCatalog]);
 
   const dynamicBuild = useMemo(() => {
     const pick = resolveDynamicBuild({
@@ -597,13 +772,19 @@ export function MatchCoachScreen({
         .filter((c): c is NonNullable<typeof c> => c != null),
     });
     if (!pick) return null;
-    if (itemCatalog.length === 0 || enemyItemIds.length === 0) return pick;
+
+    const preferPromoteTag = ehpBalance?.promoteTag ?? null;
+    const canAdapt =
+      itemCatalog.length > 0 &&
+      (enemyItemIds.length > 0 || preferPromoteTag != null);
+    if (!canAdapt) return pick;
 
     const adapted = adaptBuildOrder({
       buildItems: pick.items,
       ownedIds,
       enemyItemIds,
       catalog: itemCatalog,
+      preferPromoteTag,
     });
     if (!adapted.adapted) return pick;
 
@@ -632,6 +813,7 @@ export function MatchCoachScreen({
     savedBuilds,
     itemCatalog,
     enemyItemIds,
+    ehpBalance?.promoteTag,
   ]);
 
   const nextItem = useMemo(() => {
@@ -650,8 +832,13 @@ export function MatchCoachScreen({
 
   useEffect(() => {
     if (uiPhase !== "inGame" || !myChampionId) return;
-    // Prefer tips do Spectator quando já trouxerem adapt; senão /api/live/adapt (LCD).
-    if (tips && (tips.vsLanerBuild || tips.vsCompBuild)) {
+    // Com override manual, sempre busca adapt do laner efetivo.
+    // Sem override, reusa tips do Spectator se já vierem com build.
+    if (
+      !lanerOverrideId &&
+      tips &&
+      (tips.vsLanerBuild || tips.vsCompBuild)
+    ) {
       setAdapt({
         myChampionId: tips.championId,
         vsLanerBuild: tips.vsLanerBuild,
@@ -668,6 +855,7 @@ export function MatchCoachScreen({
     enemyChampionIds,
     fetchAdapt,
     tips,
+    lanerOverrideId,
   ]);
 
   const idleDecision = useMemo(() => {
@@ -704,8 +892,20 @@ export function MatchCoachScreen({
   }, [idleAdvice, prepHref, whenHref]);
 
   const dodgeAdvice = useMemo(
-    () => (uiPhase === "draft" ? evaluateDodgeAdvice(availableRecs) : null),
-    [uiPhase, availableRecs],
+    () =>
+      uiPhase === "draft" || uiPhase === "loading"
+        ? evaluateDodgeAdvice(
+            availableRecs,
+            live?.lobby
+              ? {
+                  enemiesTwoTiersAbove: live.lobby.enemiesTwoTiersAbove,
+                  threatLevel: live.lobby.threatLevel,
+                  summary: live.lobby.summary,
+                }
+              : null,
+          )
+        : null,
+    [uiPhase, availableRecs, live?.lobby],
   );
 
   const draftDecision = useMemo(() => {
@@ -738,6 +938,14 @@ export function MatchCoachScreen({
       buildComplete: Boolean(dynamicBuild && !nextItem),
     });
   }, [uiPhase, lcd, nextItem, enemyLanerName, dynamicBuild]);
+
+  const goldGlance = useMemo(
+    () =>
+      uiPhase === "inGame"
+        ? buildGoldGlance(lcd, enemyLanerName ?? enemyLanerLabel)
+        : null,
+    [uiPhase, lcd, enemyLanerName, enemyLanerLabel],
+  );
 
   const draftEmptyHint = !bridgeOnline
     ? "Bridge offline — abra o bat antes da fila."
@@ -887,31 +1095,44 @@ export function MatchCoachScreen({
       ) : null}
 
       {uiPhase === "loading" ? (
-        <section className="coach-fade rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center">
-          <div className="mx-auto h-1.5 w-40 overflow-hidden rounded-full bg-[var(--surface-2)]">
-            <div className="coach-loading-bar h-full w-1/2 rounded-full bg-[var(--alttab)]" />
-          </div>
-          <p className="mt-5 text-lg text-[var(--foreground)]">Partida iniciando…</p>
-          <p className="mt-1 text-sm text-[var(--muted)]">
-            Build e itens aparecem quando o Live Client abrir.
-          </p>
-          {lcd?.draft?.myChampionId ? (
-            <div className="mt-6 flex items-center justify-center gap-3">
-              <ChampionIcon
-                ddragonVersion={ddragonVersion}
-                championId={lcd.draft.myChampionId}
-                idToKey={idToKey}
-                keyToId={keyToId}
-                width={56}
-                height={56}
-                className="rounded-[var(--radius)] ring-1 ring-[var(--border-strong)]"
-              />
-              <p className="text-lg font-semibold text-[var(--foreground)]">
-                {champName(lcd.draft.myChampionId) || "Campeão"}
-              </p>
+        <div className="coach-fade space-y-5">
+          <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-6 py-10 text-center">
+            <div className="mx-auto h-1.5 w-40 overflow-hidden rounded-full bg-[var(--surface-2)]">
+              <div className="coach-loading-bar h-full w-1/2 rounded-full bg-[var(--alttab)]" />
             </div>
+            <p className="mt-5 text-lg text-[var(--foreground)]">
+              Partida iniciando…
+            </p>
+            <p className="mt-1 text-sm text-[var(--muted)]">
+              Build e itens aparecem quando o Live Client abrir.
+            </p>
+            {lcd?.draft?.myChampionId ? (
+              <div className="mt-6 flex items-center justify-center gap-3">
+                <ChampionIcon
+                  ddragonVersion={ddragonVersion}
+                  championId={lcd.draft.myChampionId}
+                  idToKey={idToKey}
+                  keyToId={keyToId}
+                  width={56}
+                  height={56}
+                  className="rounded-[var(--radius)] ring-1 ring-[var(--border-strong)]"
+                />
+                <p className="text-lg font-semibold text-[var(--foreground)]">
+                  {champName(lcd.draft.myChampionId) || "Campeão"}
+                </p>
+              </div>
+            ) : null}
+          </section>
+          {draftDecision ? <DecisionCard decision={draftDecision} /> : null}
+          {live?.lobby?.enemies.length ? (
+            <LobbyScoutPanel
+              lobby={live.lobby}
+              ddragonVersion={ddragonVersion}
+              idToKey={idToKey}
+              keyToId={keyToId}
+            />
           ) : null}
-        </section>
+        </div>
       ) : null}
 
       {uiPhase === "draft" ? (
@@ -938,6 +1159,15 @@ export function MatchCoachScreen({
             <>
               {draftDecision ? (
                 <DecisionCard decision={draftDecision} />
+              ) : null}
+
+              {live?.lobby?.enemies.length ? (
+                <LobbyScoutPanel
+                  lobby={live.lobby}
+                  ddragonVersion={ddragonVersion}
+                  idToKey={idToKey}
+                  keyToId={keyToId}
+                />
               ) : null}
 
               {heroChampId ? (
@@ -1191,6 +1421,38 @@ export function MatchCoachScreen({
             <DecisionCard decision={inGameDecision} />
           ) : null}
 
+          {goldGlance ? (
+            <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-5 py-4">
+              <p className="data-label mb-3">Ouro e CS</p>
+              <div className="flex flex-wrap gap-2">
+                <Stat
+                  label="Você (real)"
+                  value={`${Math.round(goldGlance.myGold)}g · ${goldGlance.myCs} CS`}
+                />
+                <Stat
+                  label={
+                    goldGlance.lanerName
+                      ? `Vs ${goldGlance.lanerName} (est.)`
+                      : "Vs laner (est.)"
+                  }
+                  value={
+                    goldGlance.lanerProxyDiff != null
+                      ? `${formatSigned(goldGlance.lanerProxyDiff)}g · CS ${formatSigned(goldGlance.lanerCsDiff ?? 0)}`
+                      : "—"
+                  }
+                />
+                <Stat
+                  label="Time (est.)"
+                  value={`${formatSigned(goldGlance.teamProxyDiff)}g`}
+                />
+              </div>
+              <p className="mt-2 text-[11px] text-[var(--muted)]">
+                Ouro inimigo/time é proxy (K/A/CS) — LCD não expõe ouro real dos
+                outros.
+              </p>
+            </section>
+          ) : null}
+
           <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5 shadow-[var(--shadow-sm)] sm:p-7">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex items-center gap-4">
@@ -1232,6 +1494,17 @@ export function MatchCoachScreen({
               ) : null}
             </div>
 
+            {ehpBalance ? (
+              <p className="mt-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-sm text-[var(--muted-strong)]">
+                {ehpBalance.tip}
+                {ehpBalance.axis === "mixed" ? (
+                  <span className="mt-1 block text-[11px] text-[var(--muted)]">
+                    Heurística sob dano misto — não substitui a build salva.
+                  </span>
+                ) : null}
+              </p>
+            ) : null}
+
             {nextItem && dynamicBuild ? (
               <div className="mt-6 flex items-center gap-5 rounded-[var(--radius)] border border-[var(--border-strong)] bg-[var(--alttab)]/8 px-5 py-4">
                 <Image
@@ -1242,7 +1515,9 @@ export function MatchCoachScreen({
                   className="rounded-[var(--radius)] ring-2 ring-[var(--alttab)]"
                 />
                 <div className="min-w-0">
-                  <p className="data-label">Próximo item · dinâmico</p>
+                  <p className="data-label">
+                    Próximo item · vs {enemyLanerLabel}
+                  </p>
                   <p className="mt-1 text-2xl font-semibold text-[var(--foreground)]">
                     Slot {nextItem.index + 1}
                     <span className="ml-2 text-sm font-medium text-[var(--muted-strong)]">
@@ -1329,63 +1604,108 @@ export function MatchCoachScreen({
 
           {enemyTeam.length > 0 ? (
             <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-5">
-              <p className="data-label mb-3">Itens dos oponentes</p>
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                <p className="data-label">Laner inimigo · itens</p>
+                <div className="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setLanerOverride(null)}
+                    className={`rounded-[var(--radius)] px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                      lanerOverrideId == null
+                        ? "bg-[var(--alttab)] text-white"
+                        : "bg-[var(--surface-2)] text-[var(--muted-strong)] hover:text-[var(--foreground)]"
+                    }`}
+                  >
+                    Auto
+                    {autoDetectedLanerId
+                      ? ` · ${idToKey[autoDetectedLanerId] ?? "?"}`
+                      : ""}
+                  </button>
+                  {enemyTeam.map((p) => {
+                    const id = champIdFromName(p.championName);
+                    if (!id) return null;
+                    const selected = enemyLanerId === id;
+                    return (
+                      <button
+                        key={`laner-chip-${p.riotId}-${id}`}
+                        type="button"
+                        onClick={() => setLanerOverride(id)}
+                        className={`rounded-[var(--radius)] px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          selected
+                            ? "bg-rose-600 text-white"
+                            : "bg-[var(--surface-2)] text-[var(--muted-strong)] hover:text-[var(--foreground)]"
+                        }`}
+                      >
+                        {p.championName}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {lanerOverrideId != null ? (
+                <p className="mb-3 text-[11px] text-[var(--muted)]">
+                  Laner marcado manualmente — build e gold vs este inimigo.
+                </p>
+              ) : null}
               <ul className="space-y-3">
                 {enemyTeam.map((p) => {
+                  const id = champIdFromName(p.championName);
                   const isLaner =
-                    enemyLanerId != null &&
-                    champIdFromName(p.championName) === enemyLanerId;
+                    enemyLanerId != null && id === enemyLanerId;
                   return (
-                    <li
-                      key={`eg-${p.riotId}-${p.championName}`}
-                      className={`flex flex-wrap items-center gap-3 rounded-[var(--radius)] px-3 py-2 ${
-                        isLaner
-                          ? "bg-rose-500/10 ring-1 ring-rose-500/30"
-                          : "bg-[var(--surface-2)]"
-                      }`}
-                    >
-                      <ChampionIcon
-                        ddragonVersion={ddragonVersion}
-                        championId={champIdFromName(p.championName) || null}
-                        nameOrKey={p.championName}
-                        idToKey={idToKey}
-                        keyToId={keyToId}
-                        alt={p.championName}
-                        width={40}
-                        height={40}
-                        className="rounded-[var(--radius)] ring-1 ring-rose-500/30"
-                      />
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-[var(--foreground)]">
-                          {p.championName}
-                          {isLaner ? (
-                            <span className="ml-2 text-[10px] uppercase tracking-wide text-[var(--danger)]">
-                              Laner
+                    <li key={`eg-${p.riotId}-${p.championName}`}>
+                      <button
+                        type="button"
+                        onClick={() => id > 0 && setLanerOverride(id)}
+                        className={`flex w-full flex-wrap items-center gap-3 rounded-[var(--radius)] px-3 py-2 text-left transition-colors ${
+                          isLaner
+                            ? "bg-rose-500/10 ring-1 ring-rose-500/30"
+                            : "bg-[var(--surface-2)] hover:ring-1 hover:ring-[var(--border-strong)]"
+                        }`}
+                      >
+                        <ChampionIcon
+                          ddragonVersion={ddragonVersion}
+                          championId={id || null}
+                          nameOrKey={p.championName}
+                          idToKey={idToKey}
+                          keyToId={keyToId}
+                          alt={p.championName}
+                          width={40}
+                          height={40}
+                          className="rounded-[var(--radius)] ring-1 ring-rose-500/30"
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium text-[var(--foreground)]">
+                            {p.championName}
+                            {isLaner ? (
+                              <span className="ml-2 text-[10px] uppercase tracking-wide text-[var(--danger)]">
+                                Laner
+                              </span>
+                            ) : null}
+                          </p>
+                          <p className="text-[10px] text-[var(--muted)]">
+                            {p.kills}/{p.deaths}/{p.assists} · CS {p.creepScore}
+                          </p>
+                        </div>
+                        <div className="ml-auto flex flex-wrap gap-1">
+                          {p.items.length ? (
+                            p.items.map((it) => (
+                              <Image
+                                key={`ei-${p.riotId}-${it.itemID}-${it.slot ?? 0}`}
+                                src={itemIconUrl(ddragonVersion, it.itemID)}
+                                alt={it.displayName ?? ""}
+                                width={28}
+                                height={28}
+                                className="rounded-md ring-1 ring-[var(--border)]"
+                              />
+                            ))
+                          ) : (
+                            <span className="text-xs text-[var(--muted)]">
+                              sem itens
                             </span>
-                          ) : null}
-                        </p>
-                        <p className="text-[10px] text-[var(--muted)]">
-                          {p.kills}/{p.deaths}/{p.assists} · CS {p.creepScore}
-                        </p>
-                      </div>
-                      <div className="ml-auto flex flex-wrap gap-1">
-                        {p.items.length ? (
-                          p.items.map((it) => (
-                            <Image
-                              key={`ei-${p.riotId}-${it.itemID}-${it.slot ?? 0}`}
-                              src={itemIconUrl(ddragonVersion, it.itemID)}
-                              alt={it.displayName ?? ""}
-                              width={28}
-                              height={28}
-                              className="rounded-md ring-1 ring-[var(--border)]"
-                            />
-                          ))
-                        ) : (
-                          <span className="text-xs text-[var(--muted)]">
-                            sem itens
-                          </span>
-                        )}
-                      </div>
+                          )}
+                        </div>
+                      </button>
                     </li>
                   );
                 })}
@@ -1572,6 +1892,16 @@ export function MatchCoachScreen({
                 }}
                 onRefresh={() => void fetchAdvice()}
               />
+              {advice.lastGame.timelineHints?.length ? (
+                <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
+                  <p className="data-label">Timeline da última</p>
+                  <ul className="mt-2 space-y-1 text-[var(--muted-strong)]">
+                    {advice.lastGame.timelineHints.map((h) => (
+                      <li key={h}>· {h}</li>
+                    ))}
+                  </ul>
+                </section>
+              ) : null}
               <section className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-4 py-3 text-sm">
                 <p className="data-label">Plano da próxima fila</p>
                 <p className="mt-1 text-[var(--foreground)]">

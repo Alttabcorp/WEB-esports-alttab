@@ -66,6 +66,9 @@ export type LiveClientSnapshot = {
     currentGold: number;
     currentHealth: number;
     maxHealth: number;
+    /** LCD activePlayer.championStats — para tip armor/MR vs HP. */
+    armor: number | null;
+    magicResist: number | null;
     kills: number;
     deaths: number;
     assists: number;
@@ -110,6 +113,10 @@ export async function getLiveClientSnapshot(
     snap.phase = snap.inGame ? "inGame" : "idle";
   }
   if (snap.draft === undefined) snap.draft = null;
+  if (snap.me) {
+    if (snap.me.armor === undefined) snap.me.armor = null;
+    if (snap.me.magicResist === undefined) snap.me.magicResist = null;
+  }
   return snap;
 }
 
@@ -131,6 +138,19 @@ function emptyIdle(
     players: [],
     recentEvents: [],
   };
+}
+
+function readStat(
+  stats: Record<string, number>,
+  keys: string[],
+): number | null {
+  for (const key of keys) {
+    const raw = stats[key];
+    if (raw == null) continue;
+    const n = Number(raw);
+    if (Number.isFinite(n)) return n;
+  }
+  return null;
 }
 
 function normalizeDraft(raw: unknown): LiveDraftState | null {
@@ -316,6 +336,13 @@ export function normalizeLiveClientPayload(input: {
       currentGold: Number(activePlayer.currentGold ?? 0),
       currentHealth: Number(championStats.currentHealth ?? 0),
       maxHealth: Number(championStats.maxHealth ?? 0),
+      armor: readStat(championStats, ["armor", "Armor"]),
+      magicResist: readStat(championStats, [
+        "magicResist",
+        "MagicResist",
+        "spellBlock",
+        "SpellBlock",
+      ]),
       kills: Number(scores.kills ?? mePlayer?.kills ?? 0),
       deaths: Number(scores.deaths ?? mePlayer?.deaths ?? 0),
       assists: Number(scores.assists ?? mePlayer?.assists ?? 0),

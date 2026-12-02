@@ -3,6 +3,7 @@ import { Button } from "@/components/ui";
 import {
   getChampionCatalog,
   getChampionIdToKey,
+  getChampionStatsCatalog,
   getDdragonVersion,
   getItemCatalog,
   getRuneCatalog,
@@ -28,16 +29,22 @@ export default async function CoachPage() {
   }
 
   const ddragonVersion = await getDdragonVersion();
-  const [idToKey, catalog, runeCatalog, itemCatalog] = await Promise.all([
-    getChampionIdToKey(ddragonVersion),
-    getChampionCatalog(ddragonVersion),
-    getRuneCatalog(ddragonVersion),
-    getItemCatalog(ddragonVersion),
-  ]);
+  const [idToKey, catalog, runeCatalog, itemCatalog, statsCatalog] =
+    await Promise.all([
+      getChampionIdToKey(ddragonVersion),
+      getChampionCatalog(ddragonVersion),
+      getRuneCatalog(ddragonVersion),
+      getItemCatalog(ddragonVersion),
+      getChampionStatsCatalog(ddragonVersion),
+    ]);
 
   const keyToId: Record<string, number> = {};
   for (const c of catalog) {
     keyToId[c.key] = c.id;
+  }
+  const championTags: Record<number, string[]> = {};
+  for (const c of statsCatalog) {
+    championTags[c.id] = c.tags;
   }
 
   const slug = encodeRiotId(profile.gameName, profile.tagLine);
@@ -60,6 +67,7 @@ export default async function CoachPage() {
       keyToId={keyToId}
       runeCatalog={runeCatalog}
       itemCatalog={itemCatalog}
+      championTags={championTags}
       draftHref={draftHref}
       prepHref={prepHref}
       timingHref={timingHref}

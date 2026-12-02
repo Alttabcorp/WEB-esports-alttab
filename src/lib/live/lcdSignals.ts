@@ -19,12 +19,64 @@ export type InGameDecisionContext = {
   buildComplete?: boolean;
 };
 
-function goldProxy(p: {
+/** Proxy de ouro quando LCD não expõe currentGold dos outros. */
+export function estimateGoldProxy(p: {
   kills: number;
   assists: number;
   creepScore: number;
 }): number {
   return p.kills * 300 + p.assists * 100 + p.creepScore * 20;
+}
+
+function goldProxy(p: {
+  kills: number;
+  assists: number;
+  creepScore: number;
+}): number {
+  return estimateGoldProxy(p);
+}
+
+export type GoldGlance = {
+  myGold: number;
+  myCs: number;
+  lanerCsDiff: number | null;
+  lanerProxyDiff: number | null;
+  lanerName: string | null;
+  teamProxyDiff: number;
+};
+
+/** Diffs glanceable: ouro real seu + proxy lane/time (rótulo “estimado”). */
+export function buildGoldGlance(
+  snap: LiveClientSnapshot | null,
+  enemyLanerName?: string | null,
+): GoldGlance | null {
+  if (!snap?.me || !snap.inGame) return null;
+  const me = snap.me;
+  const mySide = snap.players.find((p) => p.isMe)?.team;
+  const enemies = mySide
+    ? snap.players.filter((p) => p.team !== mySide)
+    : [];
+  const allies = mySide
+    ? snap.players.filter((p) => p.team === mySide)
+    : [];
+  const lanerName = (enemyLanerName ?? "").trim().toLowerCase();
+  const laner = lanerName
+    ? enemies.find((p) => p.championName.toLowerCase() === lanerName)
+    : null;
+  const teamProxyDiff =
+    allies.reduce((s, p) => s + goldProxy(p), 0) -
+    enemies.reduce((s, p) => s + goldProxy(p), 0);
+
+  return {
+    myGold: me.currentGold,
+    myCs: me.creepScore,
+    lanerCsDiff: laner ? me.creepScore - laner.creepScore : null,
+    lanerProxyDiff: laner
+      ? goldProxy(me) - goldProxy(laner)
+      : null,
+    lanerName: laner?.championName ?? null,
+    teamProxyDiff,
+  };
 }
 
 function kdaOf(p: { kills: number; deaths: number; assists: number }): number {

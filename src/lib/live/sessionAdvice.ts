@@ -37,6 +37,12 @@ import {
   type SessionEvResult,
 } from "@/lib/stats/sessionEv";
 import { winRate } from "@/lib/stats/wilson";
+import { primaryChallengeReason } from "@/lib/stats/matchChallenges";
+import {
+  ensureMatchTimeline,
+  signalsForMatch,
+} from "@/lib/live/matchTimeline";
+import { timelineSignalsToReasons } from "@/lib/stats/timelineSignals";
 
 export type SessionAdviceDecision = "continue" | "caution" | "stop";
 export type SessionAdvicePhase = "preQueue" | "postGame";
@@ -65,6 +71,10 @@ export type SessionAdvice = {
     championName: string | null;
     matchId: string | null;
     minutesAgo: number | null;
+    /** Sinal factual do Match-V5 challenges/payload (se houver). */
+    challengeHint: string | null;
+    /** Linhas da timeline (só se buscada). */
+    timelineHints: string[];
   };
   lp: {
     delta: number | null;
@@ -289,9 +299,11 @@ export async function buildSessionAdvice(
   const now = Date.now();
 
   let syncedNewMatch = false;
+  let syncedMatchId: string | null = null;
   if (player && phase === "postGame") {
     const sync = await trySyncLatestMatch(platform, puuid, player.id);
     syncedNewMatch = sync.synced;
+    syncedMatchId = sync.match?.metadata.matchId ?? null;
   }
 
   const appProfileEarly = await getAppProfile();
@@ -321,6 +333,24 @@ export async function buildSessionAdvice(
         queue: "ranked",
       })
     : [];
+
+  let timelineHints: string[] = [];
+  if (player && phase === "postGame") {
+    const focusMatchId =
+      syncedMatchId ?? stored[0]?.metadata.matchId ?? null;
+    if (focusMatchId && syncedNewMatch) {
+      await ensureMatchTimeline(platform, focusMatchId);
+    }
+    if (focusMatchId) {
+      const signals = await signalsForMatch(
+        platform,
+        focusMatchId,
+        puuid,
+        { fetchIfMissing: false },
+      );
+      if (signals) timelineHints = timelineSignalsToReasons(signals);
+    }
+  }
 
   const chrono = toChrono(stored, puuid);
   const dayStart = startOfDayMs(now, PLAYER_TIMEZONE);
@@ -408,16 +438,28 @@ export async function buildSessionAdvice(
     reasons.push("Dia limpo — bom momento pra abrir a sessão com foco.");
   }
 
+  const lastDto =
+    last?.matchId != null
+      ? stored.find((m) => m.metadata.matchId === last.matchId) ?? null
+      : null;
+  const challengeHint = lastDto
+    ? primaryChallengeReason(lastDto, puuid)
+    : null;
+
   if (last?.win === true) {
     score += 1;
     reasons.push(
       `Última partida: vitória${last.championName ? ` de ${last.championName}` : ""}.`,
     );
+    if (challengeHint) reasons.push(challengeHint);
+    for (const h of timelineHints.slice(0, 2)) reasons.push(h);
   } else if (last?.win === false) {
     score -= 2;
     reasons.push(
       `Última partida: derrota${last.championName ? ` de ${last.championName}` : ""}.`,
     );
+    if (challengeHint) reasons.push(challengeHint);
+    for (const h of timelineHints.slice(0, 2)) reasons.push(h);
   } else if (phase === "postGame") {
     reasons.push(
       "Resultado da última ainda não chegou no Match-V5 — usando padrão histórico.",
@@ -654,6 +696,8 @@ export async function buildSessionAdvice(
       minutesAgo: last
         ? Math.max(0, Math.round((now - last.createdAt) / 60000))
         : null,
+      challengeHint,
+      timelineHints,
     },
     lp: {
       delta: lpDelta,

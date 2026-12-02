@@ -66,4 +66,17 @@ describe("adaptBuildOrder", () => {
     expect(r.items.every((id) => id === 3031 || id === 3089)).toBe(true);
     expect(r.items).toHaveLength(2);
   });
+
+  it("promove tag eHP só se o item já está na build", () => {
+    const r = adaptBuildOrder({
+      buildItems: [3031, 3143, 3036],
+      ownedIds: [],
+      enemyItemIds: [],
+      catalog,
+      preferPromoteTag: "Armor",
+    });
+    expect(r.adapted).toBe(true);
+    expect(r.items[0]).toBe(3143);
+    expect(r.items).toEqual(expect.arrayContaining([3031, 3143, 3036]));
+  });
 });
