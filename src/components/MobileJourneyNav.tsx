@@ -16,19 +16,18 @@ const PRIMARY = [
       p.startsWith("/rodada/"),
   },
   {
+    href: "/quando",
+    label: "Quando",
+    match: (p: string) =>
+      p === "/quando" ||
+      p.startsWith("/quando/") ||
+      p === "/timing" ||
+      p.startsWith("/timing/"),
+  },
+  {
     href: "/historico",
     label: "Histórico",
     match: (p: string) => p === "/historico" || p.startsWith("/historico/"),
-  },
-  {
-    href: "/analise",
-    label: "Campeões",
-    match: (p: string) =>
-      p === "/analise" ||
-      p.startsWith("/analise/") ||
-      p.startsWith("/ranking") ||
-      p.startsWith("/estatisticas") ||
-      p.startsWith("/campeao"),
   },
   {
     href: "/builds",
@@ -38,14 +37,14 @@ const PRIMARY = [
 ] as const;
 
 const OVERFLOW = [
+  { href: "/analise", label: "Campeões" },
   { href: "/live", label: "Live" },
   { href: "/config", label: "Config" },
-  { href: "/quando", label: "Padrões" },
   { href: "/coach", label: "Coach" },
 ] as const;
 
 /**
- * Barra inferior mobile: Início · Histórico · Campeões · Arsenal + overflow.
+ * Barra inferior mobile: Início · Quando · Histórico · Arsenal + overflow.
  */
 export function MobileJourneyNav() {
   const pathname = usePathname();
@@ -57,10 +56,11 @@ export function MobileJourneyNav() {
     pathname.startsWith("/config") ||
     pathname === "/live" ||
     pathname.startsWith("/live/") ||
-    pathname === "/quando" ||
-    pathname.startsWith("/quando/") ||
-    pathname === "/timing" ||
-    pathname.startsWith("/timing/") ||
+    pathname === "/analise" ||
+    pathname.startsWith("/analise/") ||
+    pathname.startsWith("/ranking") ||
+    pathname.startsWith("/estatisticas") ||
+    pathname.startsWith("/campeao") ||
     pathname === "/coach" ||
     pathname.startsWith("/coach/");
 

@@ -68,7 +68,7 @@ export function MainNav({ hasProfile }: Props) {
     pathname.startsWith("/rodada/") ||
     pathname === "/preparar" ||
     pathname.startsWith("/preparar/");
-  const onOverflow = onConfig || onQuando;
+  const onOverflow = onConfig || onAnalise;
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -112,16 +112,17 @@ export function MainNav({ hasProfile }: Props) {
             !onOverflow &&
             !onAnalise &&
             !onBuilds &&
-            !onHistorico
+            !onHistorico &&
+            !onQuando
           }
         >
           Início
         </NavItem>
+        <NavItem href="/quando" active={onQuando}>
+          Quando
+        </NavItem>
         <NavItem href="/historico" active={onHistorico}>
           Histórico
-        </NavItem>
-        <NavItem href="/analise" active={onAnalise}>
-          Campeões
         </NavItem>
         <NavItem href="/builds" active={onBuilds}>
           Arsenal
@@ -147,9 +148,9 @@ export function MainNav({ hasProfile }: Props) {
           >
             {(
               [
+                { href: "/analise", label: "Campeões", active: onAnalise },
                 { href: "/live", label: "Live", active: onLive },
                 { href: "/config", label: "Config", active: onConfig },
-                { href: "/quando", label: "Padrões", active: onQuando },
               ] as const
             ).map((item) => (
               <Link
