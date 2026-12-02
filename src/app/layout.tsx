@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { IBM_Plex_Sans } from "next/font/google";
 import { AppShell } from "@/components/AppShell";
 import { NavLinks } from "@/components/NavLinks";
+import { RegisterServiceWorker } from "@/components/RegisterServiceWorker";
 import "./globals.css";
 
 const plex = IBM_Plex_Sans({
@@ -44,6 +45,7 @@ export default function RootLayout({
   return (
     <html lang="pt-BR" className={`${plex.variable} h-full`}>
       <body className="min-h-full font-sans antialiased">
+        <RegisterServiceWorker />
         <AppShell nav={<NavLinks />}>{children}</AppShell>
       </body>
     </html>
