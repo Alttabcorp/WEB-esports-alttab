@@ -47,10 +47,18 @@ export type RankPoint = {
 export type DayLpSummary = {
   queueType: string;
   timezone: string;
-  /** LP líquido do dia (ladderScore). */
+  /**
+   * Δ ladderScore do dia (snapshots). `null` se não há elo confiável —
+   * inclusive quando há jogos após o último snapshot e o Δ medido é 0
+   * (falso “zerado”).
+   */
   lpDelta: number | null;
   start: RankPoint | null;
   current: RankPoint | null;
+  /** Há partida ranked do dia mais recente que o último RankSnapshot. */
+  snapshotStale: boolean;
+  /** Epoch ms do último snapshot desta fila (se houver). */
+  lastSnapshotAt: number | null;
   /** Minutos desde o primeiro snapshot / primeira partida útil. */
   activeMinutes: number;
   lpPerHour: number | null;
@@ -169,13 +177,27 @@ export function computeDayLpSummary(input: {
       }
     : null;
 
-  const lpDelta =
+  const measuredDelta =
     start && current ? current.ladderScore - start.ladderScore : null;
 
   const gamesToday = (input.gamesToday ?? []).filter(
     (g) => g.createdAt >= dayStart,
   );
   const winsToday = gamesToday.filter((g) => g.win).length;
+
+  const lastSnapshotAt = currentSnap?.createdAt.getTime() ?? null;
+  const lastGameAt = gamesToday.reduce(
+    (max, g) => Math.max(max, g.createdAt),
+    0,
+  );
+  /** 1 min de folga — partida e snapshot quase simultâneos. */
+  const snapshotStale =
+    gamesToday.length > 0 &&
+    (lastSnapshotAt == null || lastGameAt > lastSnapshotAt + 60_000);
+
+  // 0 com jogos após o último sync = elo parado, não “empatou o dia”.
+  const lpDelta =
+    snapshotStale && measuredDelta === 0 ? null : measuredDelta;
 
   const firstTs =
     todaySnaps[0]?.createdAt.getTime() ??
@@ -191,6 +213,8 @@ export function computeDayLpSummary(input: {
     lpDelta,
     start,
     current,
+    snapshotStale,
+    lastSnapshotAt,
     activeMinutes,
     lpPerHour,
     gamesToday: gamesToday.length,

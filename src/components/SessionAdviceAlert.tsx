@@ -5,6 +5,7 @@ import type { SessionAdvice } from "@/lib/live/sessionAdvice";
 import { pct } from "@/lib/format";
 import { toDecisionFromSessionAdvice } from "@/lib/alerts/decision";
 import { DecisionCard } from "./DecisionCard";
+import { StaleLpHint } from "./StaleLpHint";
 import { Button } from "@/components/ui";
 
 type Props = {
@@ -49,11 +50,13 @@ export function SessionAdviceAlert({ advice, onDismiss, onRefresh }: Props) {
           Sessão: {advice.session.wins}W {advice.session.losses}L · próxima #
           {advice.session.nextIndex}
         </span>
-        {advice.lp.delta != null ? (
+        {advice.lp.delta != null || advice.lp.snapshotStale ? (
           <span className="tabular font-semibold text-[var(--muted-strong)]">
             PDL {advice.lp.queueLabel ?? "Ranked"}{" "}
-            {advice.lp.delta >= 0 ? "+" : ""}
-            {advice.lp.delta}/{advice.lp.goal}
+            {advice.lp.delta == null
+              ? "—"
+              : `${advice.lp.delta >= 0 ? "+" : ""}${advice.lp.delta}`}
+            /{advice.lp.goal}
             {advice.lp.soloDelta != null || advice.lp.flexDelta != null
               ? ` · Solo ${
                   advice.lp.soloDelta == null
@@ -68,6 +71,7 @@ export function SessionAdviceAlert({ advice, onDismiss, onRefresh }: Props) {
             {advice.lp.lastMatchDelta != null
               ? ` · última ${advice.lp.lastMatchDelta >= 0 ? "+" : ""}${advice.lp.lastMatchDelta}`
               : ""}
+            <StaleLpHint stale={advice.lp.snapshotStale} />
           </span>
         ) : null}
         {advice.nextPlan ? (
@@ -94,6 +98,7 @@ export function SessionAdviceAlert({ advice, onDismiss, onRefresh }: Props) {
           </ul>
         </div>
       ) : null}
+      <StaleLpHint stale={advice.lp.snapshotStale} variant="banner" />
       <div className="flex flex-wrap gap-2">
         {onRefresh ? (
           <Button variant="ghost" size="sm" onClick={onRefresh}>

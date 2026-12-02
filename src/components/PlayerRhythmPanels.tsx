@@ -60,11 +60,11 @@ export function PlayerScorecardCard({
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <p className="data-label">Scorecard · {card.days} dias</p>
         <p className="text-xs text-[var(--muted)]">
-          {card.daysWithData} dia(s) com PDL
+          {card.daysWithData} dia(s) com Δ medido
         </p>
       </div>
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        <div>
+        <div title="Soma dos Δ de snapshots de elo (fila ativa) — não LP oficial por partida">
           <p className="text-[10px] uppercase tracking-wide text-[var(--muted)]">
             ΔPDL
           </p>

@@ -1,6 +1,7 @@
 import type { DayLpSummary } from "@/lib/stats/lpLedger";
 import { QUEUE_LABEL, FLEX_QUEUE, SOLO_QUEUE } from "@/lib/stats/lpLedger";
 import type { QueueFilter } from "@/lib/riot/types";
+import { StaleLpHint } from "./StaleLpHint";
 import { Panel, Stat } from "@/components/ui";
 
 type Props = {
@@ -34,6 +35,7 @@ function QueueBlock({
           ? "text-[var(--danger)]"
           : "text-[var(--foreground)]";
   const label = QUEUE_LABEL[summary.queueType] ?? summary.queueType;
+  const stale = summary.snapshotStale;
 
   return (
     <div
@@ -51,15 +53,25 @@ function QueueBlock({
           </span>
         ) : null}
       </div>
-      <p className={`mt-0.5 text-2xl font-bold tabular ${deltaColor}`}>
+      <p
+        className={`mt-0.5 text-2xl font-bold tabular ${deltaColor}`}
+        title={
+          stale
+            ? "Elo desatualizado — sincronize em Config"
+            : "Δ medido entre snapshots de elo"
+        }
+      >
         {deltaLabel}
-        <span className="ml-1 text-xs font-medium text-[var(--muted)]">PDL</span>
+        <span className="ml-1 text-xs font-medium text-[var(--muted)]">
+          {stale && delta == null ? "PDL?" : "PDL"}
+        </span>
       </p>
       <p className="mt-1 text-xs text-[var(--muted)]">
         {summary.winsToday}W {summary.lossesToday}L · {summary.gamesToday} jogos
         {summary.current
           ? ` · ${summary.current.tier} ${summary.current.rank} ${summary.current.lp} LP`
           : ""}
+        <StaleLpHint stale={stale} />
       </p>
     </div>
   );
@@ -103,6 +115,9 @@ export function DayLpCard({
     const badge =
       track === "solo" || track === "flex" ? "acompanhando" : "ativa hoje";
 
+    const anyStale =
+      Boolean(soloSum?.snapshotStale) || Boolean(flexSum?.snapshotStale);
+
     return (
       <Panel strong className={`space-y-3 px-4 py-3 ${className}`}>
         <div className="flex flex-wrap items-end justify-between gap-2">
@@ -136,6 +151,7 @@ export function DayLpCard({
             />
           ) : null}
         </div>
+        <StaleLpHint stale={anyStale} variant="banner" />
       </Panel>
     );
   }
@@ -153,22 +169,34 @@ export function DayLpCard({
         : delta < 0
           ? "text-[var(--danger)]"
           : "text-[var(--foreground)]";
+  const stale = single.snapshotStale;
 
   return (
-    <Panel strong className={`px-4 py-3 ${className}`}>
+    <Panel strong className={`space-y-2 px-4 py-3 ${className}`}>
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="data-label">
             PDL do dia · {QUEUE_LABEL[single.queueType] ?? "Ranked"}
           </p>
-          <p className={`mt-1 text-2xl font-bold tabular ${deltaColor}`}>
+          <p
+            className={`mt-1 text-2xl font-bold tabular ${deltaColor}`}
+            title={
+              stale
+                ? "Elo desatualizado — sincronize em Config"
+                : "Δ medido entre snapshots de elo"
+            }
+          >
             {deltaLabel}
+            <span className="ml-1 text-xs font-medium text-[var(--muted)]">
+              {stale && delta == null ? "PDL?" : "PDL"}
+            </span>
           </p>
           <p className="mt-1 text-xs text-[var(--muted)]">
             {single.winsToday}W {single.lossesToday}L · {single.gamesToday} jogos
             {single.current
               ? ` · ${single.current.tier} ${single.current.rank} ${single.current.lp} LP`
               : ""}
+            <StaleLpHint stale={stale} />
           </p>
         </div>
         <div className="grid grid-cols-2 gap-2 sm:min-w-[200px]">
@@ -183,6 +211,7 @@ export function DayLpCard({
           <Stat label="Snapshots" value={String(single.sampleSnapshots)} />
         </div>
       </div>
+      <StaleLpHint stale={stale} variant="banner" />
     </Panel>
   );
 }

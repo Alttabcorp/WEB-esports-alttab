@@ -287,6 +287,7 @@ export async function recordRankSnapshots(
   playerId: string,
   ranked: LeagueEntryDto[],
   source = "sync",
+  options?: { force?: boolean },
 ): Promise<void> {
   const { entryToRankPoint, SOLO_QUEUE, FLEX_QUEUE } = await import(
     "@/lib/stats/lpLedger"
@@ -295,6 +296,7 @@ export async function recordRankSnapshots(
     (e) => e.queueType === SOLO_QUEUE || e.queueType === FLEX_QUEUE,
   );
   if (wanted.length === 0) return;
+  const force = options?.force === true;
 
   for (const entry of wanted) {
     const point = entryToRankPoint(entry);
@@ -303,6 +305,7 @@ export async function recordRankSnapshots(
       orderBy: { createdAt: "desc" },
     });
     // Evita spam: só grava se LP/tier mudou ou último snapshot tem >25min
+    // `force` — pós-partida / sync manual (fecha snapshotStale).
     const ageMs = latest
       ? Date.now() - latest.createdAt.getTime()
       : Number.POSITIVE_INFINITY;
@@ -311,7 +314,7 @@ export async function recordRankSnapshots(
       latest.ladderScore !== point.ladderScore ||
       latest.wins !== point.wins ||
       latest.losses !== point.losses;
-    if (!changed && ageMs < 25 * 60_000) continue;
+    if (!force && !changed && ageMs < 25 * 60_000) continue;
 
     await db.rankSnapshot.create({
       data: {
@@ -553,17 +556,29 @@ function normalizeAggregateResult(result: AggregateResult): AggregateResult {
   };
 }
 
+/**
+ * Upsert por `Match.matchId` (Riot) + `PlayerMatch (playerId, matchId)`.
+ * Não duplica — create só na 1ª vez; update em re-sync.
+ * @returns IDs Riot que criaram vínculo novo neste player.
+ */
 export async function persistMatchesForPlayer(
   playerId: string,
   puuid: string,
   matches: MatchDto[],
-): Promise<void> {
+): Promise<{ newRiotMatchIds: string[] }> {
+  const newRiotMatchIds: string[] = [];
+
   for (const match of matches) {
+    const riotId = match.metadata.matchId;
     const me = match.info.participants.find((p) => p.puuid === puuid);
+    const existing = await db.match.findUnique({
+      where: { matchId: riotId },
+      select: { id: true },
+    });
     const saved = await db.match.upsert({
-      where: { matchId: match.metadata.matchId },
+      where: { matchId: riotId },
       create: {
-        matchId: match.metadata.matchId,
+        matchId: riotId,
         queueId: match.info.queueId,
         gameCreation: BigInt(match.info.gameCreation),
         gameDuration: match.info.gameDuration,
@@ -580,6 +595,15 @@ export async function persistMatchesForPlayer(
     });
 
     if (!me) continue;
+
+    const priorLink = existing
+      ? await db.playerMatch.findUnique({
+          where: {
+            playerId_matchId: { playerId, matchId: existing.id },
+          },
+          select: { id: true },
+        })
+      : null;
 
     const role = normalizeRole(me.teamPosition, me.individualPosition);
     const enemy = findLanerEnemy(match, me);
@@ -631,7 +655,33 @@ export async function persistMatchesForPlayer(
         spellFingerprint: spells.spellFingerprint,
       },
     });
+
+    if (!priorLink) newRiotMatchIds.push(riotId);
   }
+
+  return { newRiotMatchIds };
+}
+
+/** Quais IDs Riot já estão ligados a este player (para pular fetch). */
+export async function existingPlayerRiotMatchIds(
+  playerId: string,
+  riotMatchIds: string[],
+): Promise<Set<string>> {
+  if (riotMatchIds.length === 0) return new Set();
+  const rows = await db.match.findMany({
+    where: { matchId: { in: riotMatchIds } },
+    select: {
+      matchId: true,
+      players: {
+        where: { playerId },
+        select: { id: true },
+        take: 1,
+      },
+    },
+  });
+  return new Set(
+    rows.filter((r) => r.players.length > 0).map((r) => r.matchId),
+  );
 }
 
 export async function persistAnalysisRun(input: {

@@ -7,6 +7,8 @@ type Props = {
   lpDelta: number | null;
   winsToday: number;
   lossesToday: number;
+  /** Elo desatualizado vs partidas do dia — sync em Config. */
+  snapshotStale?: boolean;
   className?: string;
 };
 
@@ -24,6 +26,7 @@ export function QueueContextChip({
   lpDelta,
   winsToday,
   lossesToday,
+  snapshotStale = false,
   className = "",
 }: Props) {
   const trackLabel =
@@ -49,20 +52,29 @@ export function QueueContextChip({
           ? "text-[var(--danger)]"
           : "text-[var(--muted-strong)]";
 
+  const titleParts = [
+    `Acompanhando ${trackLabel}`,
+    trackQueue === "ranked" && queueType
+      ? `PDL ativo: ${activeLabel}`
+      : null,
+    snapshotStale
+      ? "Elo desatualizado — sincronize em Config para PDL do dia"
+      : "Glance: PDL do dia (snapshots). Tendência 7d em Quando · placar em Hoje",
+  ].filter(Boolean);
+
   return (
     <div
-      className={`hidden max-w-[14rem] items-center gap-1.5 rounded-[var(--radius)] bg-[var(--surface-2)] px-2 py-1 text-[11px] ring-1 ring-[var(--border)] md:flex ${className}`}
-      title={`Acompanhando ${trackLabel}${
-        trackQueue === "ranked" && queueType
-          ? ` · PDL ativo: ${activeLabel}`
-          : ""
-      }`}
+      className={`hidden max-w-[16rem] items-center gap-1.5 rounded-[var(--radius)] bg-[var(--surface-2)] px-2 py-1 text-[11px] ring-1 ring-[var(--border)] md:flex ${className}`}
+      title={titleParts.join(" · ")}
     >
       <span className="font-semibold text-[var(--foreground)]">
         {trackQueue === "ranked" ? activeLabel : trackLabel}
       </span>
       <span className={`tabular font-bold ${deltaColor}`}>
         {fmtDelta(lpDelta)}
+        {snapshotStale ? (
+          <span className="ml-0.5 font-normal text-[var(--warn)]">*</span>
+        ) : null}
       </span>
       <span className="tabular text-[var(--muted)]">
         {winsToday}W {lossesToday}L

@@ -1,5 +1,9 @@
 import { NextResponse } from "next/server";
-import { getAppProfile } from "@/lib/db/persist";
+import {
+  findPlayerByPuuid,
+  getAppProfile,
+  recordRankSnapshots,
+} from "@/lib/db/persist";
 import {
   analyzePlayer,
   resolveSummonerProfile,
@@ -41,6 +45,14 @@ export async function POST() {
       forceRefresh: true,
       preferDb: false,
     });
+
+    // Fecha snapshotStale mesmo se LP/tier não mudou (dedup 25min).
+    const player = await findPlayerByPuuid(resolved.puuid);
+    if (player && resolved.ranked.length > 0) {
+      await recordRankSnapshots(player.id, resolved.ranked, "profile-sync", {
+        force: true,
+      });
+    }
 
     const updated = await getAppProfile();
 

@@ -36,6 +36,7 @@ export async function NavLinks() {
           lpDelta={active?.lpDelta ?? null}
           winsToday={active?.winsToday ?? 0}
           lossesToday={active?.lossesToday ?? 0}
+          snapshotStale={active?.snapshotStale ?? false}
         />
       </div>
       <MainNav hasProfile />
