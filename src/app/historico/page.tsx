@@ -1,6 +1,7 @@
 import { MatchHistoryPanel } from "@/components/MatchHistoryPanel";
 import { PrepGate } from "@/components/PrepGate";
 import { Button } from "@/components/ui";
+import { findPlayerByPuuid, listMatchHistory } from "@/lib/db/persist";
 import { loadPrepContext } from "@/lib/prep/loadPrepContext";
 
 export default async function HistoricoPage() {
@@ -16,29 +17,39 @@ export default async function HistoricoPage() {
     );
   }
 
+  const dbPlayer = await findPlayerByPuuid(ctx.profile.puuid);
+  const matches = dbPlayer
+    ? await listMatchHistory(dbPlayer.id, ctx.profile.puuid, {
+        count: 80,
+        queue: "all",
+      })
+    : [];
+
   return (
     <div className="space-y-4 pb-8">
       <div>
         <h1 className="text-pretty text-xl font-semibold text-[var(--foreground)] sm:text-2xl">
-          Revisar
+          Histórico
         </h1>
         <p className="mt-1 max-w-prose text-sm text-[var(--muted)]">
-          Partidas recentes com ΔPDL — feche a sessão e planeje a próxima.
+          Solo, Flex e Normal — sync manual abaixo. Rotativos ficam de fora.
         </p>
       </div>
 
       <MatchHistoryPanel
-        matches={ctx.matchHistory}
+        matches={matches}
         ddragonVersion={ctx.ddragonVersion}
         idToKey={ctx.idToKey}
+        platform={ctx.profile.platform}
+        puuid={ctx.profile.puuid}
       />
 
       <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-4">
         <Button href="/" size="sm">
-          Abrir Hoje
+          Início
         </Button>
         <Button href="/quando" variant="secondary" size="sm">
-          Quando
+          Padrões
         </Button>
         <Button href="/coach" variant="ghost" size="sm">
           Coach

@@ -1,7 +1,8 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import { useRouter } from "next/navigation";
 import { championIconUrl, itemIconUrl } from "@/lib/ddragon";
 import type { MatchHistoryRow } from "@/lib/db/persist";
 import { ROLE_LABELS } from "@/lib/stats/roles";
@@ -12,15 +13,92 @@ type Props = {
   ddragonVersion: string;
   idToKey: Record<number, string>;
   pageSize?: number;
+  /** Se passado, tenta puxar ranked recente da Riot 1× ao abrir (upsert). */
+  platform?: string;
+  puuid?: string;
 };
+
+/** Buckets de fila para filtro e selo visual. */
+export type QueueBucket = "solo" | "flex" | "normal" | "other";
+
+const NORMAL_QUEUE_IDS = new Set([400, 430, 490]); // draft, blind, quickplay
+
+export function queueBucket(queueId: number): QueueBucket {
+  if (queueId === 420) return "solo";
+  if (queueId === 440) return "flex";
+  if (NORMAL_QUEUE_IDS.has(queueId)) return "normal";
+  return "other";
+}
 
 const QUEUE_LABEL: Record<number, string> = {
   420: "Solo/Duo",
   440: "Flex",
+  400: "Normal (draft)",
+  430: "Normal (blind)",
+  490: "Quickplay",
   450: "ARAM",
-  400: "Normal",
-  430: "Blind",
+  700: "Clash",
+  900: "URF",
+  1020: "One for All",
+  1300: "Nexus Blitz",
+  1700: "Arena",
+  1900: "Pick URF",
 };
+
+const BUCKET_META: Record<
+  QueueBucket,
+  { label: string; short: string; className: string }
+> = {
+  solo: {
+    label: "Solo/Duo",
+    short: "Solo",
+    className:
+      "bg-[var(--alttab)]/15 text-[var(--alttab-deep)] ring-1 ring-[var(--alttab)]/25",
+  },
+  flex: {
+    label: "Flex",
+    short: "Flex",
+    className:
+      "bg-[var(--success)]/12 text-[var(--success)] ring-1 ring-[var(--success)]/25",
+  },
+  normal: {
+    label: "Normal",
+    short: "Normal",
+    className:
+      "bg-[var(--surface-2)] text-[var(--muted-strong)] ring-1 ring-[var(--border)]",
+  },
+  other: {
+    label: "Rotativo / outros",
+    short: "Outros",
+    className:
+      "bg-[var(--warn)]/12 text-[var(--warn)] ring-1 ring-[var(--warn)]/30",
+  },
+};
+
+function queueDisplayLabel(queueId: number): string {
+  return QUEUE_LABEL[queueId] ?? `Modo ${queueId}`;
+}
+
+function QueueBadge({ queueId }: { queueId: number }) {
+  const bucket = queueBucket(queueId);
+  const meta = BUCKET_META[bucket];
+  return (
+    <span
+      className={`inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide ${meta.className}`}
+      title={queueDisplayLabel(queueId)}
+    >
+      {meta.short}
+    </span>
+  );
+}
+
+/** Rotativo/outros não entram na lista — só Solo, Flex e Normal. */
+const FILTERS: { id: "all" | "solo" | "flex" | "normal"; label: string }[] = [
+  { id: "all", label: "Todas" },
+  { id: "solo", label: "Solo" },
+  { id: "flex", label: "Flex" },
+  { id: "normal", label: "Normal" },
+];
 
 const DEFAULT_PAGE_SIZE = 10;
 
@@ -75,17 +153,20 @@ export function MatchDetailBody({
             m.killParticipation != null ? `${m.killParticipation}%` : "—"
           }
         />
+        <DetailStat label="Fila" value={queueDisplayLabel(m.queueId)} />
         <DetailStat
-          label="Fila"
-          value={QUEUE_LABEL[m.queueId] ?? `Q${m.queueId}`}
-        />
-        <DetailStat
-          label="ΔPDL"
+          label={
+            m.lpDeltaSource === "estimate"
+              ? "ΔPDL (estimado)"
+              : m.lpDeltaSource === "snapshot"
+                ? "ΔPDL (snapshots)"
+                : "ΔPDL"
+          }
           value={
             m.lpDelta == null
               ? "—"
               : `${m.lpDelta > 0 ? "+" : ""}${Math.round(m.lpDelta)}${
-                  m.lpDeltaSource === "estimate" ? " (est.)" : ""
+                  m.lpDeltaSource === "estimate" ? " ~est" : ""
                 }`
           }
         />
@@ -154,19 +235,117 @@ export function MatchHistoryPanel({
   ddragonVersion,
   idToKey,
   pageSize = DEFAULT_PAGE_SIZE,
+  platform,
+  puuid,
 }: Props) {
+  const router = useRouter();
+  const pulled = useRef(false);
+  const [pullState, setPullState] = useState<
+    "idle" | "pulling" | "new" | "same" | "fail"
+  >("idle");
+  const [filter, setFilter] = useState<"all" | "solo" | "flex" | "normal">(
+    "all",
+  );
   const [page, setPage] = useState(0);
   const [openId, setOpenId] = useState<string | null>(null);
-  const totalPages = Math.max(1, Math.ceil(matches.length / pageSize));
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
+
+  /** Solo + Flex + Normal — sem rotativo/ARAM/etc. */
+  const visibleMatches = useMemo(
+    () => matches.filter((m) => queueBucket(m.queueId) !== "other"),
+    [matches],
+  );
+
+  useEffect(() => {
+    if (!platform || !puuid || pulled.current) return;
+    pulled.current = true;
+    let cancelled = false;
+    setPullState("pulling");
+    void (async () => {
+      try {
+        const res = await fetch(
+          `/api/live/session-advice?region=${encodeURIComponent(platform)}&puuid=${encodeURIComponent(puuid)}&phase=postGame`,
+        );
+        const data = (await res.json()) as {
+          advice?: { syncedNewMatch?: boolean };
+        };
+        if (cancelled) return;
+        if (!res.ok) {
+          setPullState("fail");
+          return;
+        }
+        if (data.advice?.syncedNewMatch) {
+          setPullState("new");
+          router.refresh();
+        } else {
+          setPullState("same");
+        }
+      } catch {
+        if (!cancelled) setPullState("fail");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [platform, puuid, router]);
+
+  async function syncHistory() {
+    setSyncing(true);
+    setSyncMsg(null);
+    try {
+      const res = await fetch("/api/profile/sync", { method: "POST" });
+      const data = (await res.json()) as {
+        error?: string;
+        analysis?: { analyzedGames?: number };
+      };
+      if (!res.ok) {
+        setSyncMsg(data.error ?? "Falha no sync");
+        return;
+      }
+      setSyncMsg(
+        `Sync ok${
+          data.analysis?.analyzedGames != null
+            ? ` · ${data.analysis.analyzedGames}j na amostra`
+            : ""
+        }`,
+      );
+      router.refresh();
+    } catch {
+      setSyncMsg("Falha de rede no sync");
+    } finally {
+      setSyncing(false);
+    }
+  }
+
+  const counts = useMemo(() => {
+    const c = { all: visibleMatches.length, solo: 0, flex: 0, normal: 0 };
+    for (const m of visibleMatches) {
+      const b = queueBucket(m.queueId);
+      if (b === "solo" || b === "flex" || b === "normal") c[b] += 1;
+    }
+    return c;
+  }, [visibleMatches]);
+
+  const filtered = useMemo(() => {
+    if (filter === "all") return visibleMatches;
+    return visibleMatches.filter((m) => queueBucket(m.queueId) === filter);
+  }, [visibleMatches, filter]);
+
+  const totalPages = Math.max(1, Math.ceil(filtered.length / pageSize));
   const safePage = Math.min(page, totalPages - 1);
+
+  useEffect(() => {
+    setPage(0);
+  }, [filter]);
 
   const slice = useMemo(() => {
     const start = safePage * pageSize;
-    return matches.slice(start, start + pageSize);
-  }, [matches, safePage, pageSize]);
+    return filtered.slice(start, start + pageSize);
+  }, [filtered, safePage, pageSize]);
 
-  const from = matches.length === 0 ? 0 : safePage * pageSize + 1;
-  const to = Math.min(matches.length, (safePage + 1) * pageSize);
+  const from = filtered.length === 0 ? 0 : safePage * pageSize + 1;
+  const to = Math.min(filtered.length, (safePage + 1) * pageSize);
 
   return (
     <section className="panel space-y-3 p-4">
@@ -176,21 +355,87 @@ export function MatchHistoryPanel({
             Histórico de partidas
           </h2>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            {matches.length > 0
-              ? `Mostrando ${from}–${to} de ${matches.length} · clique para detalhes`
-              : "Nenhuma partida no banco — sincronize em Config"}
+            {filtered.length > 0
+              ? `Mostrando ${from}–${to} de ${filtered.length}${
+                  filter !== "all" ? ` · ${BUCKET_META[filter].label}` : ""
+                } · Solo / Flex / Normal`
+              : visibleMatches.length > 0
+                ? "Nenhuma partida neste filtro"
+                : "Nenhuma partida no banco — use Sincronizar"}
           </p>
+          {pullState === "pulling" ? (
+            <p className="mt-1 text-xs text-[var(--muted)]">
+              Checando ranked recente…
+            </p>
+          ) : null}
+          {pullState === "new" ? (
+            <p className="mt-1 text-xs text-[var(--success)]">
+              Partida nova gravada (sem duplicar).
+            </p>
+          ) : null}
+          {syncMsg ? (
+            <p className="mt-1 text-xs text-[var(--muted-strong)]">{syncMsg}</p>
+          ) : null}
         </div>
-        {matches.length > pageSize ? (
-          <p className="text-xs text-[var(--muted)]">
-            Página {safePage + 1} / {totalPages}
-          </p>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={syncing}
+            onClick={() => void syncHistory()}
+          >
+            {syncing ? "Sincronizando…" : "Sincronizar"}
+          </Button>
+          {filtered.length > pageSize ? (
+            <p className="text-xs text-[var(--muted)]">
+              Página {safePage + 1} / {totalPages}
+            </p>
+          ) : null}
+        </div>
       </div>
 
-      {matches.length === 0 ? (
+      <div
+        className="flex flex-wrap gap-1"
+        role="tablist"
+        aria-label="Filtrar por fila"
+      >
+        {FILTERS.map((f) => {
+          const active = filter === f.id;
+          const n = f.id === "all" ? counts.all : counts[f.id];
+          return (
+            <button
+              key={f.id}
+              type="button"
+              role="tab"
+              aria-selected={active}
+              onClick={() => setFilter(f.id)}
+              className={`inline-flex min-h-9 items-center gap-1.5 rounded-[var(--radius)] px-2.5 text-xs font-medium transition ${
+                active
+                  ? "bg-[var(--alttab)] text-white"
+                  : "bg-[var(--surface-2)] text-[var(--muted-strong)] hover:text-[var(--foreground)]"
+              }`}
+            >
+              {f.label}
+              <span
+                className={`tabular-nums ${
+                  active ? "text-white/80" : "text-[var(--muted)]"
+                }`}
+              >
+                {n}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {visibleMatches.length === 0 ? (
         <p className="rounded-lg border border-amber-500/25 bg-amber-500/10 px-3 py-2 text-sm text-[var(--warn)]">
-          Vá em Config → Atualizar histórico para gravar as partidas aqui.
+          Sem Solo/Flex/Normal no banco — clique em Sincronizar (ou Config).
+        </p>
+      ) : filtered.length === 0 ? (
+        <p className="text-sm text-[var(--muted)]">
+          Sem partidas neste filtro. Normais alimentam potencial de ranked /
+          prática; rotativos não são listados.
         </p>
       ) : (
         <>
@@ -204,6 +449,9 @@ export function MatchHistoryPanel({
               const when = formatWhen(m.gameCreation);
               const mins = Math.max(1, Math.round(m.gameDuration / 60));
               const open = openId === m.matchId;
+              const showLp =
+                queueBucket(m.queueId) === "solo" ||
+                queueBucket(m.queueId) === "flex";
 
               return (
                 <li key={m.matchId}>
@@ -232,10 +480,11 @@ export function MatchHistoryPanel({
                       className="rounded-md"
                     />
                     <div className="min-w-[7rem] flex-1">
-                      <p className="text-sm font-medium text-[var(--foreground)]">
+                      <p className="flex flex-wrap items-center gap-2 text-sm font-medium text-[var(--foreground)]">
                         {m.championName}
+                        <QueueBadge queueId={m.queueId} />
                         <span
-                          className={`ml-2 text-xs ${
+                          className={`text-xs ${
                             m.win
                               ? "text-[var(--success)]"
                               : "text-[var(--danger)]"
@@ -246,8 +495,7 @@ export function MatchHistoryPanel({
                       </p>
                       <p className="text-xs text-[var(--muted)]">
                         {ROLE_LABELS[m.role] ?? m.role} ·{" "}
-                        {QUEUE_LABEL[m.queueId] ?? `Q${m.queueId}`} · {mins}{" "}
-                        min · {when}
+                        {queueDisplayLabel(m.queueId)} · {mins} min · {when}
                       </p>
                     </div>
 
@@ -258,7 +506,7 @@ export function MatchHistoryPanel({
                       </span>
                     </p>
 
-                    {m.lpDelta != null ? (
+                    {showLp && m.lpDelta != null ? (
                       <p
                         className={`min-w-[3.25rem] text-right text-sm font-semibold tabular-nums ${
                           m.lpDelta > 0
@@ -269,19 +517,19 @@ export function MatchHistoryPanel({
                         }`}
                         title={
                           m.lpDeltaSource === "snapshot"
-                            ? "ΔPDL medido entre snapshots de elo"
-                            : "ΔPDL estimado (média win/loss)"
+                            ? "Δ atribuído entre snapshots de elo (não é o LP oficial da partida no cliente)"
+                            : "Estimativa (±média win/loss) — Riot não envia PDL por partida"
                         }
                       >
                         {m.lpDelta > 0 ? "+" : ""}
                         {Math.round(m.lpDelta)}
                         <span className="ml-0.5 text-[9px] font-normal text-[var(--muted)]">
-                          {m.lpDeltaSource === "snapshot" ? "PDL" : "~PDL"}
+                          {m.lpDeltaSource === "snapshot" ? "Δ" : "~est"}
                         </span>
                       </p>
                     ) : (
                       <p className="min-w-[3.25rem] text-right text-xs text-[var(--muted)]">
-                        —
+                        {showLp ? "—" : ""}
                       </p>
                     )}
 
@@ -327,7 +575,7 @@ export function MatchHistoryPanel({
             })}
           </ul>
 
-          {matches.length > pageSize ? (
+          {filtered.length > pageSize ? (
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-3">
               <Button
                 variant="secondary"
