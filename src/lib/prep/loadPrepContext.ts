@@ -50,6 +50,7 @@ import {
 } from "@/lib/stats/sessionEv";
 import {
   buildPracticeCandidates,
+  countNormalGamesByChampion,
   type PracticeCandidate,
 } from "@/lib/stats/practiceCandidates";
 import { SESSION_GAP_MS } from "@/lib/stats/temporal";
@@ -241,13 +242,18 @@ export async function loadPrepContext(
       })
     : [];
   const { FLEX_QUEUE, SOLO_QUEUE } = await import("@/lib/stats/lpLedger");
+  // Sempre uma fila: "ranked"/Ambas usa a fila ativa (heurística), nunca mistura Solo+Flex.
   const calendarQueueType =
-    queue === "solo" ? SOLO_QUEUE : queue === "flex" ? FLEX_QUEUE : undefined;
+    queue === "solo"
+      ? SOLO_QUEUE
+      : queue === "flex"
+        ? FLEX_QUEUE
+        : (dayLp?.queueType ?? SOLO_QUEUE);
   const snapshots = dbPlayer
     ? await listRankSnapshots(dbPlayer.id, {
         sinceMs: 30 * 24 * 60 * 60_000,
         limit: 400,
-        ...(calendarQueueType ? { queueType: calendarQueueType } : {}),
+        queueType: calendarQueueType,
       })
     : [];
 
@@ -329,12 +335,30 @@ export async function loadPrepContext(
           : "Ranked",
   });
 
+  const storedAllQueues = dbPlayer
+    ? await getStoredMatchesForPlayer(dbPlayer.id, {
+        count: 120,
+        queue: "all",
+      })
+    : [];
+  const normalGamesByChampion = countNormalGamesByChampion(
+    storedAllQueues.map((m) => {
+      const me = m.info.participants.find((p) => p.puuid === profile.puuid);
+      return {
+        queueId: m.info.queueId,
+        championId: me?.championId ?? 0,
+        gameCreation: m.info.gameCreation,
+      };
+    }).filter((r) => r.championId > 0),
+  );
+
   const practiceCandidates = buildPracticeCandidates({
     analysis,
     pool: todayPool,
     avgLpPerWin: lpInsights.avgLpPerWin,
     avgLpPerLoss: lpInsights.avgLpPerLoss,
     limit: 4,
+    normalGamesByChampion,
   });
 
   return {

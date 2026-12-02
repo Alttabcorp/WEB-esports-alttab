@@ -7,9 +7,16 @@ type Props = {
   goal: DayGoalProgress;
   sessionEv?: SessionEvResult | null;
   className?: string;
+  /** Compacto para o fold do Início (sem repetir o verbo de fila). */
+  compact?: boolean;
 };
 
-export function DayGoalCard({ goal, sessionEv = null, className = "" }: Props) {
+export function DayGoalCard({
+  goal,
+  sessionEv = null,
+  className = "",
+  compact = false,
+}: Props) {
   const deltaLabel =
     goal.delta == null
       ? "—"
@@ -25,6 +32,33 @@ export function DayGoalCard({ goal, sessionEv = null, className = "" }: Props) {
         : goal.status === "behind"
           ? "bg-amber-500"
           : "bg-[var(--alttab)]";
+
+  if (compact) {
+    return (
+      <div className={`space-y-2 ${className}`}>
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <div>
+            <p className="data-label">Meta hoje</p>
+            <p className="mt-0.5 text-xl font-bold tabular text-[var(--foreground)]">
+              {deltaLabel}
+              <span className="text-sm font-medium text-[var(--muted)]">
+                {" "}
+                / +{goal.target}
+              </span>
+            </p>
+          </div>
+          <p className="text-xs text-[var(--muted)]">Stop {goal.stopLoss}</p>
+        </div>
+        <p className="text-xs text-[var(--muted-strong)]">{dayGoalVerb(goal)}</p>
+        <div className="h-1.5 overflow-hidden rounded-full bg-[var(--surface-inset)]">
+          <div
+            className={`h-full rounded-full transition-all ${barColor}`}
+            style={{ width: `${Math.min(100, Math.max(4, pct))}%` }}
+          />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <Panel strong className={`space-y-3 p-4 ${className}`}>

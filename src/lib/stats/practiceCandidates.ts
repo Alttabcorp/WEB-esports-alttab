@@ -6,6 +6,9 @@ import {
   DEFAULT_AVG_LP_PER_WIN,
 } from "./dayGoal";
 
+/** Draft / blind / quickplay — fora do aggregate ranked. */
+export const PRACTICE_NORMAL_QUEUE_IDS = new Set([400, 430, 490]);
+
 export type PracticeCandidate = {
   championId: number;
   championName: string;
@@ -14,7 +17,39 @@ export type PracticeCandidate = {
   /** Motivo curto para a UI. */
   reason: string;
   priority: number;
+  /** Normais recentes deste pick (filas 400/430/490). */
+  normalGamesRecent?: number;
 };
+
+/**
+ * Conta jogos em filas normais por championId (amostra já filtrada).
+ */
+export function countNormalGamesByChampion(
+  rows: Array<{ queueId: number; championId: number; gameCreation?: number }>,
+  options?: { sinceMs?: number; now?: number },
+): Map<number, number> {
+  const now = options?.now ?? Date.now();
+  const sinceMs = options?.sinceMs ?? 21 * 24 * 60 * 60_000;
+  const cutoff = now - sinceMs;
+  const counts = new Map<number, number>();
+  for (const row of rows) {
+    if (!PRACTICE_NORMAL_QUEUE_IDS.has(row.queueId)) continue;
+    if (row.gameCreation != null && row.gameCreation < cutoff) continue;
+    counts.set(row.championId, (counts.get(row.championId) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function reasonWithNormals(
+  base: string,
+  normalGames: number | undefined,
+): string {
+  if (normalGames == null) return base;
+  if (normalGames === 0) {
+    return `${base} · 0 normais recentes neste pick`;
+  }
+  return `${base} · ${normalGames} normal(is) recente(s)`;
+}
 
 /**
  * Campeões que valem masterizar em normais / outros modos
@@ -26,6 +61,8 @@ export function buildPracticeCandidates(input: {
   avgLpPerWin?: number;
   avgLpPerLoss?: number;
   limit?: number;
+  /** Contagem de normais recentes por championId (camada practice). */
+  normalGamesByChampion?: Map<number, number> | Record<number, number>;
 }): PracticeCandidate[] {
   const {
     analysis,
@@ -33,7 +70,16 @@ export function buildPracticeCandidates(input: {
     avgLpPerWin = DEFAULT_AVG_LP_PER_WIN,
     avgLpPerLoss = DEFAULT_AVG_LP_PER_LOSS,
     limit = 4,
+    normalGamesByChampion,
   } = input;
+
+  const normalCount = (championId: number): number | undefined => {
+    if (!normalGamesByChampion) return undefined;
+    if (normalGamesByChampion instanceof Map) {
+      return normalGamesByChampion.get(championId) ?? 0;
+    }
+    return normalGamesByChampion[championId] ?? 0;
+  };
 
   const poolIds = new Set(pool.map((p) => p.championId));
   const topIds = new Set(
@@ -57,24 +103,38 @@ export function buildPracticeCandidates(input: {
     const promising = champ.wr >= 0.5 || champ.lift >= 0.02;
     const committedButSoft =
       champ.games >= 12 && champ.wr >= 0.42 && champ.wr < 0.55;
+    const normals = normalCount(champ.championId);
 
     let reason: string | null = null;
     let priority = 0;
 
     if (inPool && stillLearning && expectedLp >= 0) {
-      reason =
-        "Pick do pool — treinar em normais antes de forçar no ranked";
-      priority = 40 + expectedLp + champ.wr * 10;
+      reason = reasonWithNormals(
+        "Pick do pool — treinar em normais antes de forçar no ranked",
+        normals,
+      );
+      priority =
+        40 +
+        expectedLp +
+        champ.wr * 10 +
+        (normals === 0 ? 6 : normals != null && normals < 3 ? 3 : 0);
     } else if (inTop && stillLearning && promising) {
-      reason =
-        "Bom potencial com amostra ainda pequena — masterizar em normais";
+      reason = reasonWithNormals(
+        "Bom potencial com amostra ainda pequena — masterizar em normais",
+        normals,
+      );
       priority = 32 + champ.lift * 20 + (25 - champ.games);
     } else if (committedButSoft && (inTop || expectedLp >= -1)) {
-      reason =
-        "Muitos jogos e ainda inconsistente — solidificar em normais";
+      reason = reasonWithNormals(
+        "Muitos jogos e ainda inconsistente — solidificar em normais",
+        normals,
+      );
       priority = 28 + champ.games / 10;
     } else if (solidSample && champ.lift >= 0.05 && stillLearning) {
-      reason = "Lift positivo — aprofundar mecânica em outros modos";
+      reason = reasonWithNormals(
+        "Lift positivo — aprofundar mecânica em outros modos",
+        normals,
+      );
       priority = 24 + champ.lift * 30;
     }
 
@@ -87,6 +147,7 @@ export function buildPracticeCandidates(input: {
       wr: champ.wr,
       reason,
       priority,
+      normalGamesRecent: normals,
     });
   }
 
@@ -94,13 +155,33 @@ export function buildPracticeCandidates(input: {
   for (const p of pool) {
     if (scored.some((s) => s.championId === p.championId)) continue;
     if (p.games >= 3 && p.games < 20 && p.expectedLp >= 0) {
+      const normals = normalCount(p.championId);
       scored.push({
         championId: p.championId,
         championName: p.championName,
         games: p.games,
         wr: p.wr,
-        reason: "Sugestão do momento — testar em normais antes do ranked",
-        priority: 35 + p.expectedLp,
+        reason: reasonWithNormals(
+          "Sugestão do momento — testar em normais antes do ranked",
+          normals,
+        ),
+        priority: 35 + p.expectedLp + (normals === 0 ? 4 : 0),
+        normalGamesRecent: normals,
+      });
+    } else if (p.games < 3) {
+      // Pool frágil: mesmo com 0–2 ranked, sinaliza treino se há contexto de pool
+      const normals = normalCount(p.championId);
+      scored.push({
+        championId: p.championId,
+        championName: p.championName,
+        games: p.games,
+        wr: p.wr,
+        reason: reasonWithNormals(
+          "Pick do pool com amostra mínima — priorizar normais",
+          normals,
+        ),
+        priority: 38 + (normals === 0 ? 5 : 0),
+        normalGamesRecent: normals,
       });
     }
   }

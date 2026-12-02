@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import type { AggregateResult } from "@/lib/stats/aggregate";
 import type { RuneCatalog } from "@/lib/ddragon";
 import { championIconUrl, profileIconUrl } from "@/lib/ddragon";
@@ -10,7 +11,6 @@ import {
   type PoolPick,
 } from "@/lib/stats/contextualPool";
 import type { DayGoalProgress } from "@/lib/stats/dayGoal";
-import { dayGoalVerb } from "@/lib/stats/dayGoal";
 import { buildDecisionComments } from "@/lib/stats/decisionComments";
 import type { DayLpSummary } from "@/lib/stats/lpLedger";
 import { QUEUE_LABEL, FLEX_QUEUE, SOLO_QUEUE } from "@/lib/stats/lpLedger";
@@ -18,13 +18,12 @@ import type { PracticeCandidate } from "@/lib/stats/practiceCandidates";
 import type { SessionEvResult } from "@/lib/stats/sessionEv";
 import { ROLE_LABELS, type RoleKey } from "@/lib/stats/roles";
 import { pct } from "@/lib/format";
-import {
-  goalAnchorLabel,
-  sortAlertsByPriority,
-} from "@/lib/stats/playerRhythm";
+import { sortAlertsByPriority } from "@/lib/stats/playerRhythm";
+import { DayGoalCard } from "./DayGoalCard";
 import { PracticeNormalsPanel } from "./PracticeNormalsPanel";
 import { QueueTrackSwitch } from "./QueueTrackSwitch";
 import { StatsDecisionComments } from "./StatsDecisionComments";
+import { StaleLpHint } from "./StaleLpHint";
 import { TodayPoolPanel } from "./TodayPoolPanel";
 import { Button, Panel } from "@/components/ui";
 
@@ -49,7 +48,7 @@ type Props = {
   matchCount?: number;
 };
 
-function QueueScorecard({
+function MiniLp({
   summary,
   emphasize,
 }: {
@@ -58,9 +57,9 @@ function QueueScorecard({
 }) {
   if (!summary) {
     return (
-      <div className="rounded-[var(--radius)] bg-[var(--surface-2)] px-3 py-3">
+      <div className="rounded-[var(--radius)] bg-[var(--surface-2)] px-2.5 py-2">
         <p className="data-label">—</p>
-        <p className="mt-1 text-sm text-[var(--muted)]">Sem dados hoje</p>
+        <p className="text-sm text-[var(--muted)]">Sem dados</p>
       </div>
     );
   }
@@ -76,44 +75,31 @@ function QueueScorecard({
         : delta < 0
           ? "text-[var(--danger)]"
           : "text-[var(--foreground)]";
+  const stale = summary.snapshotStale;
 
   return (
     <div
-      className={`rounded-[var(--radius)] px-3 py-3 ${
+      className={`rounded-[var(--radius)] px-2.5 py-2 ${
         emphasize
           ? "bg-[var(--alttab)]/8 ring-1 ring-[var(--alttab)]/25"
           : "bg-[var(--surface-2)]"
       }`}
+      title={
+        stale
+          ? "Elo desatualizado — sincronize em Config"
+          : "Δ medido entre snapshots de elo"
+      }
     >
-      <div className="flex items-baseline justify-between gap-2">
-        <p className="data-label">{label}</p>
-        {emphasize ? (
-          <span className="text-[10px] font-semibold uppercase tracking-wide text-[var(--alttab)]">
-            Ativa
-          </span>
-        ) : null}
-      </div>
-      <div className="mt-2 flex flex-wrap items-end gap-4">
-        <p className="text-3xl font-bold tabular-nums text-[var(--success)]">
-          {summary.winsToday}
-          <span className="ml-1 text-sm font-medium text-[var(--muted)]">W</span>
-        </p>
-        <p className="text-3xl font-bold tabular-nums text-[var(--danger)]">
-          {summary.lossesToday}
-          <span className="ml-1 text-sm font-medium text-[var(--muted)]">L</span>
-        </p>
-        <p className={`text-xl font-semibold tabular-nums ${deltaColor}`}>
-          {deltaLabel}
-          <span className="ml-1 text-xs font-medium text-[var(--muted)]">
-            PDL
-          </span>
-        </p>
-      </div>
-      <p className="mt-1 text-xs text-[var(--muted)]">
-        {summary.gamesToday} jogos
-        {summary.current
-          ? ` · ${summary.current.tier} ${summary.current.rank} ${summary.current.lp} LP`
-          : ""}
+      <p className="data-label">{label}</p>
+      <p className={`mt-0.5 text-xl font-bold tabular-nums ${deltaColor}`}>
+        {deltaLabel}
+        <span className="ml-1 text-[10px] font-medium text-[var(--muted)]">
+          {stale && delta == null ? "PDL?" : "PDL"}
+        </span>
+      </p>
+      <p className="mt-0.5 text-[11px] text-[var(--muted)]">
+        {summary.winsToday}W {summary.lossesToday}L
+        <StaleLpHint stale={stale} />
       </p>
     </div>
   );
@@ -158,6 +144,22 @@ export function DecisionRoundupView({
     [todayPool, preferredRole],
   );
 
+  const poolTop = useMemo(() => {
+    const seen = new Set<number>();
+    const out: PoolPick[] = [];
+    if (rankedPick) {
+      out.push(rankedPick);
+      seen.add(rankedPick.championId);
+    }
+    for (const p of todayPool) {
+      if (seen.has(p.championId)) continue;
+      out.push(p);
+      seen.add(p.championId);
+      if (out.length >= 3) break;
+    }
+    return out;
+  }, [todayPool, rankedPick]);
+
   const comments = useMemo(
     () =>
       buildDecisionComments({
@@ -188,25 +190,19 @@ export function DecisionRoundupView({
       (dayLpSolo?.gamesToday ?? 0) >= (dayLpFlex?.gamesToday ?? 0));
 
   const bestWindow = analysis.temporal?.bestPlayWindow ?? null;
-  const recentForm = analysis.temporal?.recentForm ?? null;
-  const topAlerts = sortAlertsByPriority(
-    analysis.temporal?.alerts ?? [],
-  ).slice(0, 3);
-  const goalAnchor = goalAnchorLabel(dayGoal);
-  const primaryHref =
-    sessionEv?.label === "stop" || sessionEv?.label === "caution"
-      ? "/quando"
-      : "/coach";
-  const primaryLabel =
-    sessionEv?.label === "stop"
-      ? "Abrir Quando"
-      : sessionEv?.label === "caution"
-        ? "Ver horário"
-        : "Abrir Coach";
+  const bestDay = analysis.temporal?.bestDay ?? null;
+  const allAlerts = sortAlertsByPriority(analysis.temporal?.alerts ?? []);
+  const topAlerts = allAlerts.slice(0, 2);
+  const moreAlertCount = Math.max(0, allAlerts.length - topAlerts.length);
+  const anyStale =
+    Boolean(dayLpSolo?.snapshotStale) || Boolean(dayLpFlex?.snapshotStale);
+
+  const primaryIsCoach =
+    sessionEv?.label !== "stop" && sessionEv?.label !== "caution";
 
   return (
     <div className="space-y-5 pb-8">
-      {/* Identidade */}
+      {/* 1. Identidade + fila */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-3">
           <Image
@@ -225,14 +221,13 @@ export function DecisionRoundupView({
             <p className="mt-0.5 text-xs text-[var(--muted)]">
               {platform.toUpperCase()} ·{" "}
               {ROLE_LABELS[preferredRole] ?? preferredRole}
-              {bestWindow ? ` · melhor ${bestWindow.label}` : ""}
             </p>
           </div>
         </div>
         <QueueTrackSwitch current={trackQueue} />
       </div>
 
-      {/* Decisão — primeiro viewport */}
+      {/* 2. Decisão + CTA Coach */}
       <Panel
         strong
         className={`space-y-3 px-4 py-4 ${
@@ -259,24 +254,45 @@ export function DecisionRoundupView({
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button href={primaryHref}>{primaryLabel}</Button>
-          <Button href="/quando" variant="secondary">
-            Quando
+          <Button href="/coach">
+            {primaryIsCoach ? "Abrir Coach" : "Ir mesmo assim (Coach)"}
           </Button>
-          <Button href="/config" variant="ghost">
-            Sync
-          </Button>
+          {!primaryIsCoach ? (
+            <Button href="/quando" variant="secondary">
+              Ver padrões
+            </Button>
+          ) : null}
+          {anyStale ? (
+            <Button href="/config" variant="ghost">
+              Sync
+            </Button>
+          ) : (
+            <Button href="/config" variant="ghost">
+              Config
+            </Button>
+          )}
         </div>
       </Panel>
 
-      {/* Avisos */}
+      {practiceCandidates.length > 0 ? (
+        <PracticeNormalsPanel
+          candidates={practiceCandidates}
+          ddragonVersion={ddragonVersion}
+          idToKey={idToKey}
+          compact
+        />
+      ) : null}
+
+      {/* 3. Alertas (máx. 2) */}
       <section className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-sm font-semibold text-[var(--foreground)]">
-            Avisos
+            Recomendação
           </h2>
           <Button href="/quando" variant="ghost" size="sm">
-            Ver todos em Quando
+            {moreAlertCount > 0
+              ? `+${moreAlertCount} padrões`
+              : "Ver padrões"}
           </Button>
         </div>
         {topAlerts.length ? (
@@ -305,66 +321,115 @@ export function DecisionRoundupView({
           </ul>
         ) : (
           <p className="text-sm text-[var(--muted)]">
-            Sem avisos de padrão agora
+            Sem alerta forte agora
             {alertCount > 0 ? ` · ${alertCount} no histórico` : ""}.
           </p>
         )}
       </section>
 
-      {/* Âncoras do jogador */}
-      <div className="grid gap-2 sm:grid-cols-3">
-        <Panel className="space-y-1 p-3">
-          <p className="data-label">Melhor horário</p>
-          <p className="text-sm font-semibold text-[var(--foreground)]">
-            {bestWindow?.label ?? "Ainda sem bloco"}
-          </p>
-          <p className="text-xs text-[var(--muted)]">
-            {bestWindow
-              ? `${pct(bestWindow.wr)} WR · ${bestWindow.games}j`
-              : "Precisa de mais partidas"}
-          </p>
+      {/* 4. Três cards: pool · horário · PDL */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Panel strong className="flex flex-col gap-2 p-3 sm:p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="data-label">Minha pool</p>
+            <Link
+              href="/analise?tab=ranking"
+              className="text-[11px] font-medium text-[var(--alttab)] hover:underline"
+              prefetch={false}
+            >
+              Campeões
+            </Link>
+          </div>
+          {poolTop.length ? (
+            <ul className="space-y-2">
+              {poolTop.map((p) => (
+                <li key={p.championId} className="flex items-center gap-2">
+                  <Image
+                    src={championIconUrl(
+                      ddragonVersion,
+                      idToKey[p.championId] ?? p.championName,
+                    )}
+                    alt=""
+                    width={32}
+                    height={32}
+                    className="rounded-[var(--radius)] ring-1 ring-[var(--border)]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold text-[var(--foreground)]">
+                      {p.championName}
+                    </p>
+                    <p className="text-[11px] tabular-nums text-[var(--muted)]">
+                      {ROLE_LABELS[p.role] ?? p.role} · {pct(p.wr)} · {p.games}j
+                    </p>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-sm text-[var(--muted)]">
+              Sem pool ainda — sync em Config.
+            </p>
+          )}
+          <Button href="/coach" size="sm" className="mt-auto w-full">
+            Coach
+          </Button>
         </Panel>
-        <Panel className="space-y-1 p-3">
-          <p className="data-label">Forma recente</p>
-          <p className="text-sm font-semibold text-[var(--foreground)]">
-            {recentForm ? pct(recentForm.wr) : "—"}
-          </p>
-          <p className="text-xs text-[var(--muted)]">
-            {recentForm
-              ? `${recentForm.games} jogos · ${pct(recentForm.lift)} vs média`
-              : "Sem amostra recente"}
-          </p>
-        </Panel>
-        <Panel className="space-y-1 p-3">
-          <p className="data-label">Meta PDL</p>
-          <p className="text-sm font-semibold text-[var(--foreground)]">
-            {goalAnchor.verb}
-          </p>
-          <p className="text-xs text-[var(--muted)]">
-            {goalAnchor.metric} · {goalAnchor.hint}
-          </p>
-        </Panel>
-      </div>
 
-      {/* Comentários estatísticos — logo após avisos/âncoras */}
-      <section className="space-y-2">
-        <h2 className="text-sm font-semibold text-[var(--foreground)]">
-          Por que essa decisão
-        </h2>
-        <StatsDecisionComments
-          daily={comments.daily}
-          general={comments.general}
-        />
-      </section>
+        <Panel strong className="flex flex-col gap-2 p-3 sm:p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="data-label">Horário / dia</p>
+            <Link
+              href="/quando"
+              className="text-[11px] font-medium text-[var(--alttab)] hover:underline"
+              prefetch={false}
+            >
+              Padrões
+            </Link>
+          </div>
+          <div>
+            <p className="text-xs text-[var(--muted)]">Melhor bloco</p>
+            <p className="text-lg font-semibold text-[var(--foreground)]">
+              {bestWindow?.label ?? "Ainda sem bloco"}
+            </p>
+            <p className="text-xs text-[var(--muted)]">
+              {bestWindow
+                ? `${pct(bestWindow.wr)} WR · ${bestWindow.games}j`
+                : "Precisa de mais partidas"}
+            </p>
+          </div>
+          <div className="mt-auto border-t border-[var(--border)] pt-2">
+            <p className="text-xs text-[var(--muted)]">Melhor dia</p>
+            <p className="text-sm font-semibold text-[var(--foreground)]">
+              {bestDay?.label ?? "—"}
+              {bestDay ? (
+                <span className="ml-1 font-normal text-[var(--muted)]">
+                  · {pct(bestDay.wr)}
+                </span>
+              ) : null}
+            </p>
+          </div>
+        </Panel>
 
-      {/* Placar + pick */}
-      <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.15fr)]">
-        <section className="space-y-2">
-          <h2 className="text-sm font-semibold text-[var(--foreground)]">
-            Placar do dia
-          </h2>
-          <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-1">
-            <QueueScorecard
+        <Panel strong className="flex flex-col gap-2 p-3 sm:p-4">
+          <div className="flex items-center justify-between gap-2">
+            <p className="data-label">PDL / meta</p>
+            {anyStale ? (
+              <Link
+                href="/config"
+                className="text-[11px] font-medium text-[var(--warn)] hover:underline"
+                prefetch={false}
+              >
+                Sync
+              </Link>
+            ) : (
+              <span className="text-[11px] text-[var(--muted)]">Solo · Flex</span>
+            )}
+          </div>
+          {dayGoal ? (
+            <DayGoalCard goal={dayGoal} compact className="pb-1" />
+          ) : null}
+          <div className="grid grid-cols-2 gap-2">
+            <MiniLp
               summary={dayLpSolo}
               emphasize={
                 trackQueue === "solo" ||
@@ -372,7 +437,7 @@ export function DecisionRoundupView({
                   (dayLpSolo?.queueType === SOLO_QUEUE || activeSolo))
               }
             />
-            <QueueScorecard
+            <MiniLp
               summary={dayLpFlex}
               emphasize={
                 trackQueue === "flex" ||
@@ -382,77 +447,31 @@ export function DecisionRoundupView({
               }
             />
           </div>
-        </section>
-
-        <Panel strong className="flex flex-col justify-between gap-3 p-4">
-          <div>
-            <h2 className="text-sm font-semibold text-[var(--foreground)]">
-              O que jogar
-            </h2>
-            {rankedPick ? (
-              <div className="mt-3 flex flex-wrap items-center gap-3">
-                <Image
-                  src={championIconUrl(
-                    ddragonVersion,
-                    idToKey[rankedPick.championId] ?? rankedPick.championName,
-                  )}
-                  alt={rankedPick.championName}
-                  width={56}
-                  height={56}
-                  className="rounded-[var(--radius)] ring-2 ring-[var(--alttab)]"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="text-lg font-semibold text-[var(--foreground)]">
-                    {rankedPick.championName}
-                    <span className="ml-2 text-sm font-normal text-[var(--muted)]">
-                      {ROLE_LABELS[rankedPick.role] ?? rankedPick.role}
-                    </span>
-                  </p>
-                  <p className="mt-0.5 text-sm tabular-nums text-[var(--muted-strong)]">
-                    {pct(rankedPick.wr)} WR · {rankedPick.games}j · PDL{" "}
-                    {rankedPick.expectedLp >= 0 ? "+" : ""}
-                    {rankedPick.expectedLp}
-                  </p>
-                  {rankedPick.reasons[0] ? (
-                    <p className="mt-1 line-clamp-2 text-sm text-[var(--muted)]">
-                      {rankedPick.reasons.slice(0, 2).join(" · ")}
-                    </p>
-                  ) : null}
-                </div>
-              </div>
-            ) : (
-              <p className="mt-2 text-sm text-[var(--muted)]">
-                Sem pick contextual — sincronize mais partidas.
-              </p>
-            )}
-            {dayGoal ? (
-              <p className="mt-3 text-sm text-[var(--muted-strong)]">
-                {dayGoalVerb(dayGoal)}
-                {dayGoal.delta != null
-                  ? ` · ${dayGoal.delta > 0 ? "+" : ""}${dayGoal.delta} PDL`
-                  : ""}
-              </p>
-            ) : null}
-          </div>
-          {rankedPick ? (
-            <Button href="/coach" className="w-full sm:w-auto">
-              Ir para o Coach
-            </Button>
-          ) : null}
+          <StaleLpHint stale={anyStale} variant="banner" />
         </Panel>
       </div>
 
-      {/* Detalhes sob demanda */}
+      {/* Detalhe sob demanda */}
       <details className="group rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] open:shadow-[var(--shadow-sm)]">
         <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-[var(--foreground)] marker:content-none [&::-webkit-details-marker]:hidden">
           <span className="flex items-center justify-between gap-2">
-            Pool por lane e normais
+            Motivos, pool completa e treino
             <span className="text-xs font-normal text-[var(--muted)] group-open:hidden">
               expandir
             </span>
           </span>
         </summary>
-        <div className="space-y-4 border-t border-[var(--border)] px-3 pb-4 pt-3 sm:px-4">
+        <div className="space-y-5 border-t border-[var(--border)] px-3 pb-4 pt-3 sm:px-4">
+          <section className="space-y-2">
+            <h2 className="text-sm font-semibold text-[var(--foreground)]">
+              Por que essa decisão
+            </h2>
+            <StatsDecisionComments
+              daily={comments.daily}
+              general={comments.general}
+            />
+          </section>
+
           <TodayPoolPanel
             picks={todayPool}
             champions={analysis.champions}
@@ -464,7 +483,7 @@ export function DecisionRoundupView({
             onFeature={setPoolFeaturedId}
             champHref="/analise?tab=ranking"
             rankingHref="/analise?tab=ranking"
-            statsHref="/analise?tab=stats"
+            statsHref="/analise?tab=ranking"
             coachHref="/coach"
           />
           <PracticeNormalsPanel
@@ -479,18 +498,6 @@ export function DecisionRoundupView({
           ) : null}
         </div>
       </details>
-
-      <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-        <p className="text-[var(--muted-strong)]">
-          {topAlerts.length
-            ? `${topAlerts.length} aviso(s) em destaque`
-            : "Sem avisos em destaque"}
-          {bestWindow ? ` · janela ${bestWindow.label}` : ""}
-        </p>
-        <Button href="/quando" variant="secondary" size="sm">
-          Abrir Quando
-        </Button>
-      </div>
 
       <p className="text-center text-[11px] text-[var(--muted)]">
         Amostra {analysis.analyzedGames}j no banco · bootstrap {matchCount} ·
