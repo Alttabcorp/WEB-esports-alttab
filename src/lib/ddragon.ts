@@ -175,6 +175,167 @@ export type ChampionCatalogEntry = {
   name: string;
 };
 
+/** Stats base + per level do champion.json. */
+export type ChampionBaseStats = {
+  hp: number;
+  hpperlevel: number;
+  mp: number;
+  mpperlevel: number;
+  movespeed: number;
+  armor: number;
+  armorperlevel: number;
+  spellblock: number;
+  spellblockperlevel: number;
+  attackrange: number;
+  hpregen: number;
+  hpregenperlevel: number;
+  mpregen: number;
+  mpregenperlevel: number;
+  crit: number;
+  critperlevel: number;
+  attackdamage: number;
+  attackdamageperlevel: number;
+  /** Base AS (ex. 0.625). */
+  attackspeed: number;
+  /** % AS por nível (ex. 2 = +2%/nível antes do growth). */
+  attackspeedperlevel: number;
+};
+
+export type ChampionStatsEntry = ChampionCatalogEntry & {
+  stats: ChampionBaseStats;
+  /** Tags DDragon: Fighter, Mage, Marksman, Assassin, Tank, Support. */
+  tags: string[];
+};
+
+/**
+ * Crescimento por nível (wiki / client).
+ * AS usa a mesma curva sobre o % per level.
+ */
+export function statAtLevel(
+  base: number,
+  perLevel: number,
+  level: number,
+): number {
+  const lv = Math.min(18, Math.max(1, Math.floor(level)));
+  if (perLevel === 0 || lv <= 1) return base;
+  const growth = (lv - 1) * (0.7025 + 0.0175 * (lv - 1));
+  return base + perLevel * growth;
+}
+
+export function attackSpeedAtLevel(
+  baseAs: number,
+  asPerLevelPercent: number,
+  level: number,
+): number {
+  const lv = Math.min(18, Math.max(1, Math.floor(level)));
+  if (asPerLevelPercent === 0 || lv <= 1) return baseAs;
+  const growth = (lv - 1) * (0.7025 + 0.0175 * (lv - 1));
+  return baseAs * (1 + (asPerLevelPercent / 100) * growth);
+}
+
+export type FlatItemStats = {
+  ad: number;
+  ap: number;
+  armor: number;
+  mr: number;
+  hp: number;
+  mana: number;
+  /** Fração 0–1 (ex. 0.3 = +30% AS). */
+  attackSpeed: number;
+  /** Fração 0–1. */
+  crit: number;
+  moveSpeedFlat: number;
+  moveSpeedPercent: number;
+  critDamage: number;
+  lethality: number;
+  armorPenPercent: number;
+  magicPenFlat: number;
+  magicPenPercent: number;
+  lifeSteal: number;
+  omnivamp: number;
+  abilityHaste: number;
+};
+
+export function emptyFlatItemStats(): FlatItemStats {
+  return {
+    ad: 0,
+    ap: 0,
+    armor: 0,
+    mr: 0,
+    hp: 0,
+    mana: 0,
+    attackSpeed: 0,
+    crit: 0,
+    moveSpeedFlat: 0,
+    moveSpeedPercent: 0,
+    critDamage: 0,
+    lethality: 0,
+    armorPenPercent: 0,
+    magicPenFlat: 0,
+    magicPenPercent: 0,
+    lifeSteal: 0,
+    omnivamp: 0,
+    abilityHaste: 0,
+  };
+}
+
+/** Converte mapa stats do item.json → FlatItemStats. */
+export function parseItemDragonStats(
+  raw: Record<string, number> | undefined,
+): FlatItemStats {
+  const s = emptyFlatItemStats();
+  if (!raw) return s;
+  const n = (k: string) => {
+    const v = raw[k];
+    return Number.isFinite(v) ? Number(v) : 0;
+  };
+  s.ad = n("FlatPhysicalDamageMod");
+  s.ap = n("FlatMagicDamageMod");
+  s.armor = n("FlatArmorMod");
+  s.mr = n("FlatSpellBlockMod");
+  s.hp = n("FlatHPPoolMod");
+  s.mana = n("FlatMPPoolMod");
+  s.attackSpeed = n("PercentAttackSpeedMod");
+  s.crit = n("FlatCritChanceMod");
+  s.moveSpeedFlat = n("FlatMovementSpeedMod");
+  s.moveSpeedPercent = n("PercentMovementSpeedMod");
+  s.critDamage = n("FlatCritDamageMod");
+  s.lethality = n("FlatLethality") || n("PhysicalLethality");
+  s.armorPenPercent =
+    n("PercentArmorPenetrationMod") || n("PercentBonusArmorPenetrationMod");
+  s.magicPenFlat = n("FlatMagicPenetrationMod");
+  s.magicPenPercent = n("PercentMagicPenetrationMod");
+  s.lifeSteal = n("PercentLifeStealMod");
+  s.omnivamp = n("PercentOmnivampMod") || n("PercentSpellVampMod");
+  s.abilityHaste = n("FlatAbilityHaste") || n("AbilityHaste");
+  return s;
+}
+
+export function sumFlatItemStats(list: FlatItemStats[]): FlatItemStats {
+  const out = emptyFlatItemStats();
+  for (const s of list) {
+    out.ad += s.ad;
+    out.ap += s.ap;
+    out.armor += s.armor;
+    out.mr += s.mr;
+    out.hp += s.hp;
+    out.mana += s.mana;
+    out.attackSpeed += s.attackSpeed;
+    out.crit += s.crit;
+    out.moveSpeedFlat += s.moveSpeedFlat;
+    out.moveSpeedPercent += s.moveSpeedPercent;
+    out.critDamage += s.critDamage;
+    out.lethality += s.lethality;
+    out.armorPenPercent += s.armorPenPercent;
+    out.magicPenFlat += s.magicPenFlat;
+    out.magicPenPercent += s.magicPenPercent;
+    out.lifeSteal += s.lifeSteal;
+    out.omnivamp += s.omnivamp;
+    out.abilityHaste += s.abilityHaste;
+  }
+  return out;
+}
+
 /** Map numeric championId → Data Dragon key via community CDN (cdn versioned). */
 export async function getChampionIdToKey(
   version: string,
@@ -190,21 +351,70 @@ export async function getChampionIdToKey(
 export async function getChampionCatalog(
   version: string,
 ): Promise<ChampionCatalogEntry[]> {
+  const full = await getChampionStatsCatalog(version);
+  return full.map(({ id, key, name }) => ({ id, key, name }));
+}
+
+export async function getChampionStatsCatalog(
+  version: string,
+): Promise<ChampionStatsEntry[]> {
   const res = await fetch(
     `https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/champion.json`,
     { next: { revalidate: 3600 } },
   );
   if (!res.ok) return [];
   const json = (await res.json()) as {
-    data: Record<string, { key: string; id: string; name: string }>;
+    data: Record<
+      string,
+      {
+        key: string;
+        id: string;
+        name: string;
+        stats: ChampionBaseStats;
+        tags?: string[];
+      }
+    >;
   };
   return Object.values(json.data)
     .map((champ) => ({
       id: Number(champ.key),
       key: champ.id,
       name: champ.name,
+      stats: champ.stats,
+      tags: champ.tags ?? [],
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export function championStatsAtLevel(
+  base: ChampionBaseStats,
+  level: number,
+): {
+  hp: number;
+  mana: number;
+  armor: number;
+  mr: number;
+  ad: number;
+  attackSpeed: number;
+  moveSpeed: number;
+  attackRange: number;
+  crit: number;
+} {
+  return {
+    hp: statAtLevel(base.hp, base.hpperlevel, level),
+    mana: statAtLevel(base.mp, base.mpperlevel, level),
+    armor: statAtLevel(base.armor, base.armorperlevel, level),
+    mr: statAtLevel(base.spellblock, base.spellblockperlevel, level),
+    ad: statAtLevel(base.attackdamage, base.attackdamageperlevel, level),
+    attackSpeed: attackSpeedAtLevel(
+      base.attackspeed,
+      base.attackspeedperlevel,
+      level,
+    ),
+    moveSpeed: base.movespeed,
+    attackRange: base.attackrange,
+    crit: statAtLevel(base.crit, base.critperlevel, level),
+  };
 }
 
 export type ItemCatalogEntry = {
@@ -214,6 +424,10 @@ export type ItemCatalogEntry = {
   gold: number;
   into: number[];
   from: number[];
+  /** Stats flat do item.json (pode ser tudo zero). */
+  stats: FlatItemStats;
+  /** Texto curto do item (HTML DDragon stripado). */
+  description: string;
 };
 
 /**
@@ -238,6 +452,9 @@ export async function getItemCatalog(
         into?: string[];
         from?: string[];
         maps?: Record<string, boolean>;
+        stats?: Record<string, number>;
+        description?: string;
+        plaintext?: string;
       }
     >;
   };
@@ -254,6 +471,13 @@ export async function getItemCatalog(
     if (tags.some((t) => IGNORE_TAGS.has(t))) continue;
     // SR only when maps presente
     if (item.maps && item.maps["11"] === false) continue;
+    const rawDesc = item.plaintext || item.description || "";
+    const description = rawDesc
+      .replace(/<br\s*\/?>/gi, "\n")
+      .replace(/<[^>]+>/g, "")
+      .replace(/&nbsp;/g, " ")
+      .replace(/&amp;/g, "&")
+      .trim();
     out.push({
       id,
       name: item.name,
@@ -261,9 +485,104 @@ export async function getItemCatalog(
       gold,
       into: (item.into ?? []).map(Number).filter((n) => n > 0),
       from: (item.from ?? []).map(Number).filter((n) => n > 0),
+      stats: parseItemDragonStats(item.stats),
+      description,
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** Ícone de skill/passiva do campeão (arquivo vindo do champion.json). */
+export function championAbilityIconUrl(
+  version: string,
+  imageFile: string,
+  kind: "spell" | "passive" = "spell",
+): string {
+  return `https://ddragon.leagueoflegends.com/cdn/${version}/img/${kind}/${imageFile}`;
+}
+
+export type ChampionAbilityIcons = Partial<
+  Record<"P" | "Q" | "W" | "E" | "R", { image: string; kind: "spell" | "passive" }>
+>;
+
+/** Ícones QWER + passiva a partir do champion full DDragon. */
+export async function getChampionAbilityIcons(
+  version: string,
+  championKey: string,
+): Promise<ChampionAbilityIcons> {
+  try {
+    const res = await fetch(
+      `https://ddragon.leagueoflegends.com/cdn/${version}/data/en_US/champion/${championKey}.json`,
+      { next: { revalidate: 3600 } },
+    );
+    if (!res.ok) return {};
+    const json = (await res.json()) as {
+      data: Record<
+        string,
+        {
+          passive?: { image?: { full?: string } };
+          spells?: Array<{ image?: { full?: string } }>;
+        }
+      >;
+    };
+    const champ = json.data[championKey];
+    if (!champ) return {};
+    const slots = ["Q", "W", "E", "R"] as const;
+    const out: ChampionAbilityIcons = {};
+    if (champ.passive?.image?.full) {
+      out.P = { image: champ.passive.image.full, kind: "passive" };
+    }
+    champ.spells?.slice(0, 4).forEach((sp, i) => {
+      const slot = slots[i];
+      if (slot && sp.image?.full) {
+        out[slot] = { image: sp.image.full, kind: "spell" };
+      }
+    });
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Linhas legíveis dos stats flat (tooltip de item). */
+export function formatItemStatLines(stats: FlatItemStats): string[] {
+  const lines: string[] = [];
+  const push = (label: string, v: number, suffix = "") => {
+    if (!v) return;
+    lines.push(`+${Number.isInteger(v) ? v : v.toFixed(2)}${suffix} ${label}`);
+  };
+  push("AD", stats.ad);
+  push("AP", stats.ap);
+  push("Armor", stats.armor);
+  push("MR", stats.mr);
+  push("HP", stats.hp);
+  push("Mana", stats.mana);
+  if (stats.attackSpeed) {
+    lines.push(`+${Math.round(stats.attackSpeed * 100)}% Attack Speed`);
+  }
+  if (stats.crit) {
+    lines.push(`+${Math.round(stats.crit * 100)}% Crit`);
+  }
+  push("MS", stats.moveSpeedFlat);
+  if (stats.moveSpeedPercent) {
+    lines.push(`+${Math.round(stats.moveSpeedPercent * 100)}% MS`);
+  }
+  push("Lethality", stats.lethality);
+  if (stats.armorPenPercent) {
+    lines.push(`+${Math.round(stats.armorPenPercent * 100)}% Armor Pen`);
+  }
+  push("Magic Pen", stats.magicPenFlat);
+  if (stats.magicPenPercent) {
+    lines.push(`+${Math.round(stats.magicPenPercent * 100)}% Magic Pen`);
+  }
+  if (stats.lifeSteal) {
+    lines.push(`+${Math.round(stats.lifeSteal * 100)}% Life Steal`);
+  }
+  if (stats.omnivamp) {
+    lines.push(`+${Math.round(stats.omnivamp * 100)}% Omnivamp`);
+  }
+  push("Ability Haste", stats.abilityHaste);
+  return lines;
 }
 
 export function runeStyleLabel(styleId: number): string {
