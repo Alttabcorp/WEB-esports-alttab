@@ -57,7 +57,9 @@ RUN mkdir -p /opt/prisma-cli /app/node_modules \
   && chown -R nextjs:nodejs /opt/prisma-cli /app/prisma /app/prisma.config.ts /app/node_modules/dotenv
 
 COPY --chown=nextjs:nodejs docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
-RUN chmod +x /usr/local/bin/docker-entrypoint.sh
+RUN chmod +x /usr/local/bin/docker-entrypoint.sh \
+  && mkdir -p /app/data/mascot \
+  && chown -R nextjs:nodejs /app/data
 
 USER nextjs
 EXPOSE 3000

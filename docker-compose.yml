@@ -62,6 +62,9 @@ services:
       RIOT_DEFAULT_REGION: ${RIOT_DEFAULT_REGION:-br1}
       RIOT_APP_ID: ${RIOT_APP_ID:-364635}
       LIVE_AGENT_TOKEN: ${LIVE_AGENT_TOKEN:-}
+      MASCOT_DATA_DIR: /app/data/mascot
+    volumes:
+      - league_persua_mascot:/app/data/mascot
     depends_on:
       redis:
         condition: service_healthy
@@ -72,6 +75,7 @@ services:
 volumes:
   league_persua_pg:
   league_persua_redis:
+  league_persua_mascot:
 
 networks:
   servicos:
