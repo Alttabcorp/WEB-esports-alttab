@@ -22,6 +22,41 @@ export function championIconUrl(version: string, championName: string): string {
 }
 
 /**
+ * Crest / ícone de maestria (Community Dragon).
+ * Níveis 1–3: ícone clássico da coleção; 4+ (e lendário): crest.
+ */
+export function masteryCrestUrl(level: number): string {
+  const lv = Math.max(0, Math.min(10, Math.floor(level)));
+  if (lv >= 4) {
+    return `https://raw.communitydragon.org/latest/game/assets/ux/mastery/legendarychampionmastery/masterycrest_level${lv}.png`;
+  }
+  return `https://raw.communitydragon.org/latest/plugins/rcp-fe-lol-collections/global/default/images/item-element/mastery-${lv}.png`;
+}
+
+/**
+ * Emblema de elo oficial do client (Community Dragon `ranked-emblem/emblem-*.png`).
+ * Servimos versão trimada em /public — o PNG cru é 2560×1440 com o crest no centro;
+ * mini-crests são silhueta flat de UI, não o emblema do jogo.
+ */
+export function rankedEmblemUrl(tier: string | null | undefined): string {
+  const raw = (tier ?? "").toUpperCase().replace(/\s+/g, "");
+  const map: Record<string, string> = {
+    IRON: "iron",
+    BRONZE: "bronze",
+    SILVER: "silver",
+    GOLD: "gold",
+    PLATINUM: "platinum",
+    EMERALD: "emerald",
+    DIAMOND: "diamond",
+    MASTER: "master",
+    GRANDMASTER: "grandmaster",
+    CHALLENGER: "challenger",
+  };
+  const key = map[raw] ?? "iron";
+  return `/rank-emblems/${key}.png`;
+}
+
+/**
  * Nomes/aliases que o LCU ou a Riot às vezes devolvem ≠ chave Data Dragon.
  * Chave do mapa = normalizado (minúsculo, sem espaços/pontuação).
  */

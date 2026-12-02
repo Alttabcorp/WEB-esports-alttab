@@ -27,7 +27,16 @@ function contentMaxWidth(pathname: string): string {
 export function AppShell({ nav, children }: Props) {
   const pathname = usePathname();
   const coachMode = pathname === "/coach" || pathname.startsWith("/coach/");
+  const overlayMode =
+    pathname === "/overlay" || pathname.startsWith("/overlay/");
   const width = contentMaxWidth(pathname);
+
+  // Browser Source no OBS: sem nav, footer ou fundo do app.
+  if (overlayMode) {
+    return (
+      <div className="obs-overlay-shell min-h-dvh w-full">{children}</div>
+    );
+  }
 
   if (coachMode) {
     return (
@@ -50,7 +59,7 @@ export function AppShell({ nav, children }: Props) {
               href="/"
               className="text-sm font-semibold text-[var(--alttab)] hover:text-[var(--alttab-deep)]"
             >
-              ← Hoje
+              ← Início
             </Link>
             <div className="min-w-0">{nav}</div>
           </header>
