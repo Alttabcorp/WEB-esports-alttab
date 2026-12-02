@@ -1,4 +1,5 @@
 import type { MatchDto } from "@/lib/riot/types";
+import { extractMatchChallengeMetrics } from "@/lib/stats/matchChallenges";
 
 export type ChampEndgameBaseline = {
   championId: number;
@@ -9,10 +10,15 @@ export type ChampEndgameBaseline = {
   /** WR quando CS/min abaixo da média do champ. */
   wrWhenBehindCs: number | null;
   behindCsGames: number;
+  /** Média de visão (score) — do payload. */
+  avgVisionScore: number | null;
+  /** WR em jogos com KP &lt; 45% (amostra ≥3). */
+  wrWhenLowKp: number | null;
+  lowKpGames: number;
 };
 
 /**
- * Baselines de fim de jogo (sem timeline): CS/min e gold/min vs média do champ.
+ * Baselines de fim de jogo: CS/gold/min + KP/visão do Match-V5 (sem timeline).
  */
 export function buildEndgameBaselines(
   matches: MatchDto[],
@@ -23,7 +29,8 @@ export function buildEndgameBaselines(
     games: number;
     csPerMin: number[];
     goldPerMin: number[];
-    behindCs: { win: boolean }[];
+    vision: number[];
+    lowKp: { win: boolean }[];
   };
   const map = new Map<number, Acc>();
 
@@ -34,21 +41,26 @@ export function buildEndgameBaselines(
     const cs =
       (me.totalMinionsKilled ?? 0) + (me.neutralMinionsKilled ?? 0);
     const gold = me.goldEarned ?? 0;
-    const cspm = cs / mins;
-    const gpm = gold / mins;
     if (!map.has(me.championId)) {
       map.set(me.championId, {
         name: me.championName,
         games: 0,
         csPerMin: [],
         goldPerMin: [],
-        behindCs: [],
+        vision: [],
+        lowKp: [],
       });
     }
     const a = map.get(me.championId)!;
     a.games += 1;
-    a.csPerMin.push(cspm);
-    a.goldPerMin.push(gpm);
+    a.csPerMin.push(cs / mins);
+    a.goldPerMin.push(gold / mins);
+    a.vision.push(me.visionScore ?? 0);
+
+    const ch = extractMatchChallengeMetrics(match, puuid);
+    if (ch?.killParticipationPct != null && ch.killParticipationPct < 45) {
+      a.lowKp.push({ win: me.win });
+    }
   }
 
   const out: ChampEndgameBaseline[] = [];
@@ -58,9 +70,9 @@ export function buildEndgameBaselines(
       a.csPerMin.reduce((s, v) => s + v, 0) / a.csPerMin.length;
     const avgGold =
       a.goldPerMin.reduce((s, v) => s + v, 0) / a.goldPerMin.length;
+    const avgVision =
+      a.vision.reduce((s, v) => s + v, 0) / a.vision.length;
 
-    // second pass for behind-cs WR needs match iteration again
-    const behind: boolean[] = [];
     const behindWins: boolean[] = [];
     for (const match of matches) {
       const me = match.info.participants.find((p) => p.puuid === puuid);
@@ -69,7 +81,6 @@ export function buildEndgameBaselines(
       const cs =
         (me.totalMinionsKilled ?? 0) + (me.neutralMinionsKilled ?? 0);
       if (cs / mins < avgCs * 0.9) {
-        behind.push(true);
         behindWins.push(me.win);
       }
     }
@@ -85,6 +96,12 @@ export function buildEndgameBaselines(
           ? behindWins.filter(Boolean).length / behindWins.length
           : null,
       behindCsGames: behindWins.length,
+      avgVisionScore: Math.round(avgVision * 10) / 10,
+      wrWhenLowKp:
+        a.lowKp.length >= 3
+          ? a.lowKp.filter((x) => x.win).length / a.lowKp.length
+          : null,
+      lowKpGames: a.lowKp.length,
     });
   }
 

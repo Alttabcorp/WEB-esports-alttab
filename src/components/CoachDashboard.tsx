@@ -511,7 +511,7 @@ export function CoachDashboard({
               </summary>
               <div className="space-y-2 border-t border-[var(--border)] px-4 pb-4 pt-2">
                 <p className="text-sm text-[var(--muted)]">
-                  CS/min e gold/min médios — proxy sem timeline Riot.
+                  CS/gold/min + visão/KP do Match-V5 (sem timeline).
                 </p>
                 <ul className="space-y-2">
                   {endgameBaselines.slice(0, 6).map((b) => (
@@ -524,8 +524,14 @@ export function CoachDashboard({
                       </span>
                       <span className="tabular text-[var(--muted)]">
                         {b.avgCsPerMin} CS/min · {b.avgGoldPerMin} g/min
+                        {b.avgVisionScore != null
+                          ? ` · visão ~${b.avgVisionScore}`
+                          : ""}
                         {b.wrWhenBehindCs != null
                           ? ` · atrás em CS: ${Math.round(b.wrWhenBehindCs * 100)}% WR (${b.behindCsGames})`
+                          : ""}
+                        {b.wrWhenLowKp != null
+                          ? ` · KP baixo: ${Math.round(b.wrWhenLowKp * 100)}% WR (${b.lowKpGames})`
                           : ""}
                       </span>
                     </li>
