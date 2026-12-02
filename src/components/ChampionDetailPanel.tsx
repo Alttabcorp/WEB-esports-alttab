@@ -192,7 +192,7 @@ export function ChampionDetailPanel({
         </div>
         {hidePicker ? (
           <Button
-            href={`/estatisticas?champ=${champion.championId}`}
+            href={`/analise?tab=ranking&champ=${champion.championId}`}
             variant="secondary"
             size="sm"
           >
@@ -291,7 +291,7 @@ export function ChampionDetailPanel({
           )}
 
           <div className="flex flex-wrap gap-2">
-            <Button href="/estatisticas" variant="secondary" size="sm">
+            <Button href="/analise?tab=ranking" variant="secondary" size="sm">
               Ver estatísticas
             </Button>
             <Button
@@ -317,7 +317,7 @@ export function ChampionDetailPanel({
       {tab === "builds" ? (
         <div className="space-y-3">
           <div className="flex flex-wrap items-center gap-2">
-            <p className="data-label">Builds mais estáveis</p>
+            <p className="data-label">Builds (WR) · dano por build</p>
             <DataOriginBadge origin="self" />
           </div>
           {champion.topBuilds.length ? (

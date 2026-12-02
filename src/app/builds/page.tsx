@@ -37,13 +37,13 @@ export default async function BuildsPage() {
           href="/"
           className="text-sm text-[var(--alttab-soft)] hover:underline"
         >
-          ← Hoje
+          ← Início
         </Link>
         <h1 className="mt-3 type-display text-3xl text-[var(--foreground)]">
-          Builds
+          Arsenal
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-[var(--muted)]">
-          Cadastre várias builds por campeão. O{" "}
+          Cadastre builds por campeão. O{" "}
           <Link href="/coach" className="text-[var(--alttab)] hover:underline">
             Coach
           </Link>{" "}
