@@ -115,11 +115,21 @@ export function MatchDetailBody({
   m,
   ddragonVersion,
   idToKey,
+  platform,
+  puuid,
 }: {
   m: MatchHistoryRow;
   ddragonVersion: string;
   idToKey: Record<number, string>;
+  platform?: string;
+  puuid?: string;
 }) {
+  const router = useRouter();
+  const [tlState, setTlState] = useState<
+    "idle" | "loading" | "ok" | "fail"
+  >("idle");
+  const [tlReasons, setTlReasons] = useState<string[]>([]);
+
   const mins = Math.max(1, Math.round(m.gameDuration / 60));
   const csPerMin = (m.cs / mins).toFixed(1);
   const goldPerMin =
@@ -128,6 +138,38 @@ export function MatchDetailBody({
     m.enemyChampionId != null
       ? idToKey[m.enemyChampionId] ?? m.enemyChampionName
       : null;
+
+  async function fetchTimeline() {
+    if (!platform || !puuid || tlState === "loading") return;
+    setTlState("loading");
+    setTlReasons([]);
+    try {
+      const res = await fetch("/api/live/timeline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          region: platform,
+          puuid,
+          matchId: m.matchId,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        reasons?: string[];
+        error?: string;
+      };
+      if (!res.ok || !data.ok) {
+        setTlState("fail");
+        setTlReasons(data.error ? [data.error] : []);
+        return;
+      }
+      setTlState("ok");
+      setTlReasons(data.reasons ?? []);
+      router.refresh();
+    } catch {
+      setTlState("fail");
+    }
+  }
 
   return (
     <div className="space-y-3 border-t border-[var(--border)] bg-[var(--surface-2)] px-3 py-3 text-sm">
@@ -153,6 +195,51 @@ export function MatchDetailBody({
             m.killParticipation != null ? `${m.killParticipation}%` : "—"
           }
         />
+        <DetailStat
+          label="Dano do time"
+          value={
+            m.teamDamageSharePct != null ? `${m.teamDamageSharePct}%` : "—"
+          }
+        />
+        <DetailStat
+          label="Control wards"
+          value={
+            m.controlWardsPlaced != null ? String(m.controlWardsPlaced) : "—"
+          }
+        />
+        <DetailStat
+          label="Plates"
+          value={
+            m.turretPlatesTaken != null ? String(m.turretPlatesTaken) : "—"
+          }
+        />
+        {m.goldDiffAt10 != null ? (
+          <DetailStat
+            label="Gold@10 (time)"
+            value={`${m.goldDiffAt10 >= 0 ? "+" : ""}${Math.round(m.goldDiffAt10)}`}
+          />
+        ) : null}
+        {m.csAt10 != null ? (
+          <DetailStat label="CS@10" value={String(m.csAt10)} />
+        ) : null}
+        {m.deathsBefore10 != null && m.deathsBefore10 > 0 ? (
+          <DetailStat
+            label="Mortes antes 10"
+            value={String(m.deathsBefore10)}
+          />
+        ) : null}
+        {m.lossShape ? (
+          <DetailStat
+            label="Formato derrota"
+            value={
+              m.lossShape === "early_hole"
+                ? "Buraco cedo"
+                : m.lossShape === "late_throw"
+                  ? "Late throw"
+                  : "Contested"
+            }
+          />
+        ) : null}
         <DetailStat label="Fila" value={queueDisplayLabel(m.queueId)} />
         <DetailStat
           label={
@@ -171,6 +258,37 @@ export function MatchDetailBody({
           }
         />
       </div>
+
+      {!m.hasTimeline && platform && puuid ? (
+        <div className="rounded-[var(--radius)] bg-[var(--surface)] px-3 py-2 ring-1 ring-[var(--border)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-xs text-[var(--muted-strong)]">
+              Timeline ainda não buscada (Gold@10, CS@10, formato).
+            </p>
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={tlState === "loading"}
+              onClick={() => void fetchTimeline()}
+            >
+              {tlState === "loading" ? "Buscando…" : "Buscar timeline"}
+            </Button>
+          </div>
+          {tlState === "fail" ? (
+            <p className="mt-1 text-xs text-[var(--danger)]">
+              {tlReasons[0] ?? "Falha ao buscar timeline (quota/rede)."}
+            </p>
+          ) : null}
+          {tlState === "ok" && tlReasons.length ? (
+            <ul className="mt-1 list-inside list-disc text-xs text-[var(--muted-strong)]">
+              {tlReasons.slice(0, 4).map((r) => (
+                <li key={r}>{r}</li>
+              ))}
+            </ul>
+          ) : null}
+        </div>
+      ) : null}
 
       <div className="flex flex-wrap items-center gap-3">
         <div>
@@ -568,6 +686,8 @@ export function MatchHistoryPanel({
                       m={m}
                       ddragonVersion={ddragonVersion}
                       idToKey={idToKey}
+                      platform={platform}
+                      puuid={puuid}
                     />
                   ) : null}
                 </li>

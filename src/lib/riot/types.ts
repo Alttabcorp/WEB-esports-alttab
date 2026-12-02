@@ -87,6 +87,25 @@ export type ParticipantPerks = {
   styles: PerkStyle[];
 };
 
+/**
+ * Subconjunto tipado de participant.challenges (Match-V5).
+ * A Riot manda dezenas de chaves — só tipamos as que o coach usa.
+ */
+export type MatchParticipantChallenges = {
+  killParticipation?: number;
+  visionScorePerMinute?: number;
+  damagePerMinute?: number;
+  goldPerMinute?: number;
+  turretPlatesTaken?: number;
+  soloKills?: number;
+  controlWardsPlaced?: number;
+  stealthWardsPlaced?: number;
+  wardTakedowns?: number;
+  teamDamagePercentage?: number;
+  /** Fração 0–1 em muitos patches; às vezes já em %. */
+  [key: string]: number | undefined;
+};
+
 export type MatchParticipant = {
   puuid: string;
   championId: number;
@@ -117,6 +136,8 @@ export type MatchParticipant = {
   summoner1Id?: number;
   summoner2Id?: number;
   perks?: ParticipantPerks;
+  /** Presente na maioria dos payloads ranked recentes. */
+  challenges?: MatchParticipantChallenges;
 };
 
 export type MatchDto = {
@@ -134,6 +155,52 @@ export type MatchDto = {
     queueId: number;
     mapId: number;
     participants: MatchParticipant[];
+  };
+};
+
+/** Frame de um participante na timeline (chaves "1"…"10"). */
+export type TimelineParticipantFrame = {
+  participantId: number;
+  totalGold?: number;
+  currentGold?: number;
+  level?: number;
+  xp?: number;
+  minionsKilled?: number;
+  jungleMinionsKilled?: number;
+  position?: { x: number; y: number };
+};
+
+export type TimelineEvent = {
+  type: string;
+  timestamp: number;
+  participantId?: number;
+  killerId?: number;
+  victimId?: number;
+  assistingParticipantIds?: number[];
+  teamId?: number;
+  buildingType?: string;
+  towerType?: string;
+  laneType?: string;
+  monsterType?: string;
+  monsterSubType?: string;
+  itemId?: number;
+};
+
+export type TimelineFrame = {
+  timestamp: number;
+  participantFrames?: Record<string, TimelineParticipantFrame>;
+  events?: TimelineEvent[];
+};
+
+export type MatchTimelineDto = {
+  metadata: {
+    matchId: string;
+    participants?: string[];
+  };
+  info: {
+    frameInterval: number;
+    frames: TimelineFrame[];
+    participants?: { participantId: number; puuid?: string }[];
   };
 };
 

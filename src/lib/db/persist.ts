@@ -14,10 +14,12 @@ import type { PlatformRegion } from "@/lib/riot/regions";
 import type {
   LeagueEntryDto,
   MatchDto,
+  MatchTimelineDto,
   QueueFilter,
   SummonerDto,
 } from "@/lib/riot/types";
 import { QUEUE_IDS } from "@/lib/riot/types";
+import { extractTimelineSignals } from "@/lib/stats/timelineSignals";
 import {
   clampAnalysisMatchCount,
   clampMatchCount,
@@ -136,6 +138,18 @@ export type MatchHistoryRow = {
   summoner2Id: number | null;
   killParticipation: number | null;
   teamKills: number | null;
+  /** Fatia do dano do time (0–100), do payload. */
+  teamDamageSharePct: number | null;
+  controlWardsPlaced: number | null;
+  turretPlatesTaken: number | null;
+  soloKills: number | null;
+  /** True se Match.timeline já está no banco. */
+  hasTimeline: boolean;
+  /** Só se Match.timeline já foi buscado. */
+  goldDiffAt10: number | null;
+  csAt10: number | null;
+  deathsBefore10: number | null;
+  lossShape: "early_hole" | "late_throw" | "contested" | null;
   /** ΔPDL atribuído (snapshot ou estimativa). */
   lpDelta: number | null;
   lpDeltaSource: "snapshot" | "estimate" | null;
@@ -170,6 +184,13 @@ export async function listMatchHistory(
     const me = dto.info.participants.find((p) => p.puuid === puuid);
     if (!me) continue;
     matchDtos.push(dto);
+    const timeline = row.match.timeline
+      ? (row.match.timeline as unknown as MatchTimelineDto)
+      : null;
+    const tl =
+      timeline != null
+        ? extractTimelineSignals(dto, timeline, puuid)
+        : null;
     const enemyId = row.enemyChampionId;
     const enemy =
       enemyId != null
@@ -183,6 +204,15 @@ export async function listMatchHistory(
       teamKills > 0
         ? Math.round(((me.kills + me.assists) / teamKills) * 100)
         : null;
+    const teamDmg = teammates.reduce(
+      (s, p) => s + (p.totalDamageDealtToChampions ?? 0),
+      0,
+    );
+    const dmgShare =
+      teamDmg > 0
+        ? Math.round((me.totalDamageDealtToChampions / teamDmg) * 100)
+        : null;
+    const ch = me.challenges;
     built.push({
       matchId: row.match.matchId,
       gameCreation: Number(row.match.gameCreation),
@@ -210,6 +240,26 @@ export async function listMatchHistory(
       summoner2Id: me.summoner2Id ?? null,
       killParticipation: kp,
       teamKills,
+      teamDamageSharePct: dmgShare,
+      controlWardsPlaced:
+        ch?.controlWardsPlaced != null &&
+        Number.isFinite(Number(ch.controlWardsPlaced))
+          ? Number(ch.controlWardsPlaced)
+          : null,
+      turretPlatesTaken:
+        ch?.turretPlatesTaken != null &&
+        Number.isFinite(Number(ch.turretPlatesTaken))
+          ? Number(ch.turretPlatesTaken)
+          : null,
+      soloKills:
+        ch?.soloKills != null && Number.isFinite(Number(ch.soloKills))
+          ? Number(ch.soloKills)
+          : null,
+      hasTimeline: timeline != null,
+      goldDiffAt10: tl?.goldDiffAt10 ?? null,
+      csAt10: tl?.csAt10 ?? null,
+      deathsBefore10: tl?.deathsBefore10 ?? null,
+      lossShape: tl?.lossShape ?? null,
     });
   }
 
@@ -865,6 +915,59 @@ export async function getMatchFromDb(
   const row = await db.match.findUnique({ where: { matchId } });
   if (!row) return null;
   return row.payload as unknown as MatchDto;
+}
+
+export async function getMatchTimelineFromDb(
+  matchId: string,
+): Promise<import("@/lib/riot/types").MatchTimelineDto | null> {
+  const row = await db.match.findUnique({
+    where: { matchId },
+    select: { timeline: true },
+  });
+  if (!row?.timeline) return null;
+  return row.timeline as unknown as import("@/lib/riot/types").MatchTimelineDto;
+}
+
+export async function saveMatchTimeline(
+  matchId: string,
+  timeline: import("@/lib/riot/types").MatchTimelineDto,
+): Promise<void> {
+  await db.match.update({
+    where: { matchId },
+    data: {
+      timeline: timeline as unknown as Prisma.InputJsonValue,
+      timelineFetchedAt: new Date(),
+    },
+  });
+}
+
+/**
+ * Até `limit` derrotas Solo/Duo recentes sem timeline (lazy fill).
+ */
+export async function listRecentLossesMissingTimeline(
+  playerId: string,
+  options: { limit?: number } = {},
+): Promise<{ matchId: string; gameCreation: number }[]> {
+  const limit = Math.min(Math.max(options.limit ?? 10, 1), 10);
+  const rows = await db.playerMatch.findMany({
+    where: {
+      playerId,
+      win: false,
+      match: {
+        queueId: { in: [420, 440] },
+        timeline: { equals: Prisma.DbNull },
+      },
+    },
+    include: {
+      match: { select: { matchId: true, gameCreation: true } },
+    },
+    orderBy: { match: { gameCreation: "desc" } },
+    take: limit,
+  });
+  return rows.map((r) => ({
+    matchId: r.match.matchId,
+    gameCreation: Number(r.match.gameCreation),
+  }));
 }
 
 export async function createDraftSession(input: {

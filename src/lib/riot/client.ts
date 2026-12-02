@@ -11,6 +11,7 @@ import type {
   LeagueEntryDto,
   LeagueListDto,
   MatchDto,
+  MatchTimelineDto,
   RankedDivision,
   RankedTier,
   SummonerDto,
@@ -225,6 +226,16 @@ class RiotClient {
     return this.fetchJson(
       routingHost(routing),
       `/lol/match/v5/matches/${encodeURIComponent(matchId)}`,
+    );
+  }
+
+  getMatchTimeline(
+    routing: RoutingRegion,
+    matchId: string,
+  ): Promise<MatchTimelineDto> {
+    return this.fetchJson(
+      routingHost(routing),
+      `/lol/match/v5/matches/${encodeURIComponent(matchId)}/timeline`,
     );
   }
 

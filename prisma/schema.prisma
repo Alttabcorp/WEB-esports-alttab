@@ -124,15 +124,18 @@ model ReferencePlayer {
 }
 
 model Match {
-  id           String   @id @default(cuid())
-  matchId      String   @unique
-  queueId      Int
-  gameCreation BigInt
-  gameDuration Int
-  gameVersion  String?
-  payload      Json
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id                String    @id @default(cuid())
+  matchId           String    @unique
+  queueId           Int
+  gameCreation      BigInt
+  gameDuration      Int
+  gameVersion       String?
+  payload           Json
+  /** Match-V5 timeline (sob demanda). Null = ainda não buscado. */
+  timeline          Json?
+  timelineFetchedAt DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 
   players PlayerMatch[]
 
