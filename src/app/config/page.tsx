@@ -14,48 +14,50 @@ export default async function ConfigPage() {
           href="/"
           className="text-sm text-[var(--alttab-soft)] hover:underline"
         >
-          ← Hoje
+          ← Início
         </Link>
-        <h1 className="mt-3 type-display text-3xl text-[var(--foreground)]">Configuração</h1>
+        <h1 className="mt-3 type-display text-3xl text-[var(--foreground)]">
+          Configuração
+        </h1>
         <p className="mt-2 type-body text-sm">
-          Perfil, sync Riot e bridge automático do PC de jogo.
+          Perfil, sync Riot e bridge do PC de jogo — tudo aqui.
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button href="/coach" size="sm">
             Abrir Coach
           </Button>
           <Button href="/builds" variant="secondary" size="sm">
-            Builds
+            Arsenal
           </Button>
           <Button href="/" variant="ghost" size="sm">
-            Hoje
+            Início
           </Button>
         </div>
       </div>
 
-      <section className="space-y-3" aria-labelledby="cfg-bridge">
-        <div>
-          <h2 id="cfg-bridge" className="type-title">
-            Bridge do PC de jogo
-          </h2>
-          <p className="mt-1 text-sm text-[var(--muted)]">
-            Três passos: Node → bootstrap → Coach no 2º monitor.
-          </p>
-        </div>
-        <BridgeSetupPanel />
-      </section>
-
       <section className="space-y-3" aria-labelledby="cfg-profile">
         <div>
           <h2 id="cfg-profile" className="type-title">
-            Perfil e sync
+            Perfil
           </h2>
           <p className="mt-1 text-sm text-[var(--muted)]">
-            Defina invocador, fila e tamanho da amostra. Sincronize para gravar
-            partidas no banco.
+            Invocador, fila acompanhada, meta de PDL e tamanho da amostra.
           </p>
         </div>
         <ProfileSettingsForm initial={profile} />
+      </section>
+
+      <section className="space-y-3" aria-labelledby="cfg-sync-bridge">
+        <div>
+          <h2 id="cfg-sync-bridge" className="type-title">
+            Sync e bridge
+          </h2>
+          <p className="mt-1 text-sm text-[var(--muted)]">
+            Sincronize partidas no formulário acima. Bridge: Node → bootstrap →
+            Coach no 2º monitor.
+          </p>
+        </div>
+        <BridgeSetupPanel />
       </section>
     </div>
   );

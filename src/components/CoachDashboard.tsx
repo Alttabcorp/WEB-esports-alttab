@@ -344,7 +344,7 @@ export function CoachDashboard({
               variant="menu"
             />
             <MenuItem href={syncHref}>Atualizar da Riot</MenuItem>
-            <MenuItem href="/estatisticas">Estatísticas</MenuItem>
+            <MenuItem href="/analise?tab=ranking">Análise</MenuItem>
             <MenuItem href="/config">Configuração</MenuItem>
             <MenuItem href="/">Hub</MenuItem>
             <div className="border-t border-[var(--border)] px-3 py-2 text-[11px] text-[var(--muted)]">
@@ -374,9 +374,9 @@ export function CoachDashboard({
             onFeature={(id) => {
               setPoolFeaturedId(id);
             }}
-            champHref="/ranking"
-            rankingHref="/ranking"
-            statsHref="/estatisticas"
+            champHref="/analise?tab=ranking"
+            rankingHref="/analise?tab=ranking"
+            statsHref="/analise?tab=ranking"
             coachHref="/coach"
           />
 
@@ -413,7 +413,7 @@ export function CoachDashboard({
                   </div>
                 </details>
               ) : null}
-              <Button href="/estatisticas" variant="ghost" size="sm">
+              <Button href="/analise?tab=ranking" variant="ghost" size="sm">
                 Abrir página de estatísticas →
               </Button>
             </Panel>

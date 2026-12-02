@@ -45,6 +45,7 @@ export function MainNav({ hasProfile }: Props) {
   const moreRef = useRef<HTMLDivElement>(null);
 
   const onCoach = pathname === "/coach" || pathname.startsWith("/coach/");
+  const onLive = pathname === "/live" || pathname.startsWith("/live/");
   const onConfig = pathname === "/config" || pathname.startsWith("/config/");
   const onHistorico =
     pathname === "/historico" || pathname.startsWith("/historico/");
@@ -61,13 +62,13 @@ export function MainNav({ hasProfile }: Props) {
     pathname.startsWith("/estatisticas") ||
     pathname.startsWith("/campeao");
   const onBuilds = pathname.startsWith("/builds");
-  const onHoje =
+  const onInicio =
     pathname === "/" ||
     pathname === "/rodada" ||
     pathname.startsWith("/rodada/") ||
     pathname === "/preparar" ||
     pathname.startsWith("/preparar/");
-  const onMore = onAnalise || onBuilds || onConfig || onHistorico;
+  const onOverflow = onConfig || onQuando;
 
   useEffect(() => {
     if (!moreOpen) return;
@@ -104,22 +105,33 @@ export function MainNav({ hasProfile }: Props) {
       <div className="hidden items-center gap-0.5 sm:flex">
         <NavItem
           href="/"
-          active={onHoje && !onCoach && !onQuando && !onMore}
+          active={
+            onInicio &&
+            !onCoach &&
+            !onLive &&
+            !onOverflow &&
+            !onAnalise &&
+            !onBuilds &&
+            !onHistorico
+          }
         >
-          Hoje
+          Início
         </NavItem>
-        <NavItem href="/quando" active={onQuando}>
-          Quando
+        <NavItem href="/historico" active={onHistorico}>
+          Histórico
         </NavItem>
-        <NavItem href="/coach" active={onCoach}>
-          Coach
+        <NavItem href="/analise" active={onAnalise}>
+          Campeões
+        </NavItem>
+        <NavItem href="/builds" active={onBuilds}>
+          Arsenal
         </NavItem>
       </div>
 
       <div className="relative hidden sm:block" ref={moreRef}>
         <button
           type="button"
-          className={linkClass(onMore && !onHoje && !onCoach && !onQuando)}
+          className={linkClass(onOverflow && !onCoach)}
           aria-expanded={moreOpen}
           aria-controls={menuId}
           aria-haspopup="menu"
@@ -135,10 +147,9 @@ export function MainNav({ hasProfile }: Props) {
           >
             {(
               [
-                { href: "/historico", label: "Revisar", active: onHistorico },
-                { href: "/analise", label: "Análise", active: onAnalise },
-                { href: "/builds", label: "Builds", active: onBuilds },
+                { href: "/live", label: "Live", active: onLive },
                 { href: "/config", label: "Config", active: onConfig },
+                { href: "/quando", label: "Padrões", active: onQuando },
               ] as const
             ).map((item) => (
               <Link
@@ -160,17 +171,30 @@ export function MainNav({ hasProfile }: Props) {
         ) : null}
       </div>
 
-      <Link
-        href="/coach"
-        className={`sm:hidden inline-flex min-h-9 items-center rounded-[var(--radius)] px-3 py-1.5 text-sm font-semibold ${
-          onCoach
-            ? "bg-[var(--surface-2)] text-[var(--foreground)]"
-            : "bg-[var(--alttab)] text-white hover:bg-[var(--alttab-deep)]"
-        }`}
-        prefetch={false}
-      >
-        Coach
-      </Link>
+      <div className="ml-1 flex items-center gap-1.5">
+        <Link
+          href="/live"
+          className={`inline-flex min-h-9 items-center rounded-[var(--radius)] px-3 py-1.5 text-sm font-semibold ring-1 ${
+            onLive
+              ? "bg-[var(--surface-2)] text-[var(--foreground)] ring-[var(--border)]"
+              : "bg-transparent text-[var(--foreground)] ring-[var(--border)] hover:bg-[var(--surface-2)]"
+          }`}
+          prefetch={false}
+        >
+          Live
+        </Link>
+        <Link
+          href="/coach"
+          className={`inline-flex min-h-9 items-center rounded-[var(--radius)] px-3 py-1.5 text-sm font-semibold ${
+            onCoach
+              ? "bg-[var(--surface-2)] text-[var(--foreground)]"
+              : "bg-[var(--alttab)] text-white hover:bg-[var(--alttab-deep)]"
+          }`}
+          prefetch={false}
+        >
+          Coach
+        </Link>
+      </div>
     </nav>
   );
 }

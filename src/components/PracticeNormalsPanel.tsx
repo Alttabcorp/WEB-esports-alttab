@@ -33,7 +33,7 @@ export function PracticeNormalsPanel({
           outros modos — não só ranked.
         </p>
         <Link
-          href="/estatisticas"
+          href="/analise?tab=ranking"
           className="mt-2 inline-flex text-sm font-medium text-[var(--alttab)] hover:underline"
           prefetch={false}
         >
@@ -86,7 +86,7 @@ export function PracticeNormalsPanel({
                 </p>
               </div>
               <Link
-                href={`/ranking?champ=${c.championId}`}
+                href={`/analise?tab=ranking&champ=${c.championId}`}
                 className="shrink-0 text-sm font-medium text-[var(--alttab)] hover:underline"
                 prefetch={false}
               >

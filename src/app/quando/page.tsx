@@ -1,9 +1,14 @@
-import { DayLpCard } from "@/components/DayLpCard";
 import { PrepGate } from "@/components/PrepGate";
 import { TimingDecisionPanel } from "@/components/TimingDecisionPanel";
 import { loadPrepContext } from "@/lib/prep/loadPrepContext";
 
-export default async function QuandoPage() {
+type PageProps = {
+  searchParams: Promise<{ deep?: string }>;
+};
+
+export default async function QuandoPage({ searchParams }: PageProps) {
+  const sp = await searchParams;
+  const deepOpen = sp.deep === "1";
   const ctx = await loadPrepContext();
 
   if (!ctx.ok) {
@@ -20,20 +25,12 @@ export default async function QuandoPage() {
     <div className="space-y-4 pb-10">
       <div>
         <h1 className="text-pretty text-xl font-semibold text-[var(--foreground)] sm:text-2xl">
-          Quando
+          Padrões
         </h1>
         <p className="mt-1 max-w-prose text-sm text-[var(--muted)]">
-          Jogar agora, avisos do histórico e o ritmo de PDL — o núcleo da
-          decisão diária.
+          Avisos, âncoras e ritmo de PDL — a decisão de filar fica no Início.
         </p>
       </div>
-
-      <DayLpCard
-        solo={ctx.dayLpSolo}
-        flex={ctx.dayLpFlex}
-        summary={ctx.dayLp}
-        trackQueue={ctx.queue}
-      />
 
       {ctx.analysis.temporal ? (
         <TimingDecisionPanel
@@ -49,6 +46,7 @@ export default async function QuandoPage() {
           practiceCandidates={ctx.practiceCandidates}
           ddragonVersion={ctx.ddragonVersion}
           idToKey={ctx.idToKey}
+          deepOpen={deepOpen}
         />
       ) : (
         <p className="text-sm text-[var(--muted)]">

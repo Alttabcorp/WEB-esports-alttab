@@ -5,32 +5,47 @@ import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
 
 const PRIMARY = [
-  { href: "/", label: "Hoje", match: (p: string) => p === "/" },
   {
-    href: "/quando",
-    label: "Quando",
+    href: "/",
+    label: "Início",
     match: (p: string) =>
-      p === "/quando" ||
-      p.startsWith("/quando/") ||
-      p === "/timing" ||
-      p.startsWith("/timing/"),
+      p === "/" ||
+      p === "/preparar" ||
+      p.startsWith("/preparar/") ||
+      p === "/rodada" ||
+      p.startsWith("/rodada/"),
   },
   {
-    href: "/coach",
-    label: "Coach",
-    match: (p: string) => p === "/coach" || p.startsWith("/coach/"),
+    href: "/historico",
+    label: "Histórico",
+    match: (p: string) => p === "/historico" || p.startsWith("/historico/"),
+  },
+  {
+    href: "/analise",
+    label: "Campeões",
+    match: (p: string) =>
+      p === "/analise" ||
+      p.startsWith("/analise/") ||
+      p.startsWith("/ranking") ||
+      p.startsWith("/estatisticas") ||
+      p.startsWith("/campeao"),
+  },
+  {
+    href: "/builds",
+    label: "Arsenal",
+    match: (p: string) => p === "/builds" || p.startsWith("/builds/"),
   },
 ] as const;
 
-const MORE = [
-  { href: "/historico", label: "Revisar" },
-  { href: "/analise", label: "Análise" },
-  { href: "/builds", label: "Builds" },
+const OVERFLOW = [
+  { href: "/live", label: "Live" },
   { href: "/config", label: "Config" },
+  { href: "/quando", label: "Padrões" },
+  { href: "/coach", label: "Coach" },
 ] as const;
 
 /**
- * Barra inferior mobile: Hoje → Quando → Coach + Mais.
+ * Barra inferior mobile: Início · Histórico · Campeões · Arsenal + overflow.
  */
 export function MobileJourneyNav() {
   const pathname = usePathname();
@@ -38,13 +53,16 @@ export function MobileJourneyNav() {
   const menuId = useId();
   const ref = useRef<HTMLDivElement>(null);
 
-  const onMore =
-    pathname.startsWith("/analise") ||
-    pathname.startsWith("/builds") ||
+  const onOverflow =
     pathname.startsWith("/config") ||
-    pathname.startsWith("/historico") ||
-    pathname.startsWith("/ranking") ||
-    pathname.startsWith("/estatisticas");
+    pathname === "/live" ||
+    pathname.startsWith("/live/") ||
+    pathname === "/quando" ||
+    pathname.startsWith("/quando/") ||
+    pathname === "/timing" ||
+    pathname.startsWith("/timing/") ||
+    pathname === "/coach" ||
+    pathname.startsWith("/coach/");
 
   useEffect(() => {
     if (!open) return;
@@ -66,20 +84,22 @@ export function MobileJourneyNav() {
     return null;
   }
 
+  const primaryActive = PRIMARY.some((item) => item.match(pathname));
+
   return (
     <nav
-      aria-label="Jornada"
+      aria-label="Principal"
       className="fixed inset-x-0 bottom-0 z-50 border-t border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur-sm sm:hidden"
       style={{ paddingBottom: "env(safe-area-inset-bottom, 0px)" }}
     >
-      <div className="mx-auto grid max-w-5xl grid-cols-4 gap-0.5 px-1 py-1">
+      <div className="mx-auto grid max-w-5xl grid-cols-5 gap-0.5 px-1 py-1">
         {PRIMARY.map((item) => {
           const active = item.match(pathname);
           return (
             <Link
               key={item.href}
               href={item.href}
-              className={`flex min-h-11 flex-col items-center justify-center rounded-[var(--radius)] text-xs font-medium ${
+              className={`flex min-h-11 flex-col items-center justify-center rounded-[var(--radius)] text-[11px] font-medium ${
                 active
                   ? "bg-[var(--alttab)]/12 text-[var(--alttab-deep)]"
                   : "text-[var(--muted-strong)] hover:bg-[var(--surface-2)]"
@@ -94,15 +114,15 @@ export function MobileJourneyNav() {
         <div className="relative" ref={ref}>
           <button
             type="button"
-            className={`flex min-h-11 w-full flex-col items-center justify-center rounded-[var(--radius)] text-xs font-medium ${
-              onMore || open
+            className={`flex min-h-11 w-full flex-col items-center justify-center rounded-[var(--radius)] text-[11px] font-medium ${
+              (!primaryActive && onOverflow) || open
                 ? "bg-[var(--alttab)]/12 text-[var(--alttab-deep)]"
                 : "text-[var(--muted-strong)] hover:bg-[var(--surface-2)]"
             }`}
             aria-expanded={open}
             aria-controls={menuId}
             aria-haspopup="menu"
-            aria-label="Mais páginas"
+            aria-label="Mais"
             onClick={() => setOpen((v) => !v)}
           >
             Mais
@@ -113,7 +133,7 @@ export function MobileJourneyNav() {
               role="menu"
               className="absolute bottom-[calc(100%+0.35rem)] right-0 min-w-[9.5rem] rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] py-1 shadow-[var(--shadow-md)]"
             >
-              {MORE.map((item) => (
+              {OVERFLOW.map((item) => (
                 <Link
                   key={item.href}
                   href={item.href}

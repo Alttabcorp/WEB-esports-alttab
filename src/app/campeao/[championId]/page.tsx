@@ -12,7 +12,7 @@ export default async function CampeaoRedirectPage({ params }: PageProps) {
   const { championId } = await params;
   const id = Number(championId);
   if (Number.isFinite(id)) {
-    redirect(`/estatisticas?champ=${id}`);
+    redirect(`/analise?tab=ranking&champ=${id}`);
   }
-  redirect("/ranking");
+  redirect("/analise?tab=ranking");
 }

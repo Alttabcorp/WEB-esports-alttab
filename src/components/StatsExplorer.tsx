@@ -364,7 +364,7 @@ export function StatsExplorer({
                   ) : null}
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Button href="/ranking" variant="secondary" size="sm">
+                  <Button href="/analise?tab=ranking" variant="secondary" size="sm">
                     Ranking
                   </Button>
                   <Button href={prepHref} variant="ghost" size="sm">

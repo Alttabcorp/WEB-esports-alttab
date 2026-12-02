@@ -172,7 +172,7 @@ export function withPracticeHint(
       ...decision.actions,
       {
         label: "Ver prática",
-        href: "/estatisticas#pratica",
+        href: "/analise?tab=ranking",
         kind: "ghost" as const,
       },
     ].filter(

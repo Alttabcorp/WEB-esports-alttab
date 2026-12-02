@@ -3,79 +3,66 @@
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import type { ReactNode } from "react";
+import { useEffect } from "react";
 
-const TABS = [
-  { id: "ranking", label: "Ranking" },
-  { id: "stats", label: "Estatísticas" },
-] as const;
+export type AnaliseTabId = "ranking" | "stats";
 
-export type AnaliseTabId = (typeof TABS)[number]["id"];
-
+/** Aceita tab legado `stats` → mesmo workspace (ranking). */
 export function parseAnaliseTab(raw: string | null | undefined): AnaliseTabId {
+  if (raw === "quando") return "ranking";
   if (raw === "stats" || raw === "ranking") return raw;
-  if (raw === "quando") {
-    // Legacy — page should redirect; keep ranking as safe default.
-    return "ranking";
-  }
   return "ranking";
 }
 
 type Props = {
-  ranking: ReactNode;
-  stats: ReactNode;
+  /** Workspace único (lista + detalhe). */
+  workspace: ReactNode;
+  /** Faixa opcional (WR / prática) acima da lista. */
+  accountStrip?: ReactNode;
 };
 
-export function AnaliseTabs({ ranking, stats }: Props) {
+/**
+ * Análise = um master-detail. Tabs Ranking/Estatísticas foram fundidas:
+ * `?tab=stats` ainda funciona (redirect visual para o mesmo workspace).
+ */
+export function AnaliseTabs({ workspace, accountStrip }: Props) {
   const searchParams = useSearchParams();
   const router = useRouter();
   const tab = parseAnaliseTab(searchParams.get("tab"));
 
-  function setTab(next: AnaliseTabId) {
+  useEffect(() => {
+    if (tab !== "stats") return;
     const params = new URLSearchParams(searchParams.toString());
-    params.set("tab", next);
+    params.set("tab", "ranking");
     router.replace(`/analise?${params.toString()}`, { scroll: false });
-  }
+  }, [tab, searchParams, router]);
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap gap-1 border-b border-[var(--border)]">
-        {TABS.map((t) => {
-          const active = t.id === tab;
-          return (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTab(t.id)}
-              className={`min-h-9 border-b-2 px-3 py-1.5 text-sm transition ${
-                active
-                  ? "border-[var(--alttab)] font-medium text-[var(--foreground)]"
-                  : "border-transparent text-[var(--muted-strong)] hover:text-[var(--foreground)]"
-              }`}
-            >
-              {t.label}
-            </button>
-          );
-        })}
-        <div className="ml-auto flex items-center gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border)] pb-2">
+        <p className="text-sm text-[var(--muted-strong)]">
+          Stats · builds · matchups por lane
+        </p>
+        <div className="flex items-center gap-2">
           <Link
             href="/quando"
             className="inline-flex min-h-9 items-center px-2 text-sm text-[var(--alttab)] hover:underline"
             prefetch={false}
           >
-            Ver Quando
+            Padrões
           </Link>
           <Link
             href="/"
             className="inline-flex min-h-9 items-center px-2 text-sm text-[var(--muted-strong)] hover:text-[var(--alttab)]"
             prefetch={false}
           >
-            ← Hoje
+            ← Início
           </Link>
         </div>
       </div>
 
-      <div className={tab === "ranking" ? "block" : "hidden"}>{ranking}</div>
-      <div className={tab === "stats" ? "block" : "hidden"}>{stats}</div>
+      {accountStrip}
+      {workspace}
     </div>
   );
 }

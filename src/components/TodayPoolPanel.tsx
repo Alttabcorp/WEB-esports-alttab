@@ -48,8 +48,8 @@ export function TodayPoolPanel({
   featuredId = null,
   onFeature,
   champHref,
-  rankingHref = "/ranking",
-  statsHref = "/estatisticas",
+  rankingHref = "/analise?tab=ranking",
+  statsHref = "/analise?tab=ranking",
   coachHref = "/coach",
 }: Props) {
   const lanes = useMemo(
@@ -269,7 +269,7 @@ export function TodayPoolPanel({
               Abrir Coach
             </Button>
             <Button
-              href={champHref ?? `/ranking`}
+              href={champHref ?? `/analise?tab=ranking`}
               variant="secondary"
               size="sm"
             >

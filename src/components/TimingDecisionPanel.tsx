@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { DecisionModel } from "@/lib/alerts/decision";
 import {
   toDecisionFromAlerts,
@@ -13,12 +13,15 @@ import type { MatchLpInsights } from "@/lib/stats/matchLpLedger";
 import type { DayLpCalendarEntry } from "@/lib/stats/lpCalendar";
 import type { PracticeCandidate } from "@/lib/stats/practiceCandidates";
 import { sortAlertsByPriority } from "@/lib/stats/playerRhythm";
-import { DecisionCard } from "./DecisionCard";
 import { LpInsightsPanel } from "./LpInsightsPanel";
 import { LpCalendarGrid } from "./LpCalendarGrid";
 import { PerformanceInsights } from "./PerformanceInsights";
 import { PracticeNormalsPanel } from "./PracticeNormalsPanel";
-import { PlayerRhythmPanels } from "./PlayerRhythmPanels";
+import {
+  ActionablePatternGrid,
+  HourDowHeatmap,
+  PlayerScorecardCard,
+} from "./PlayerRhythmPanels";
 import { Button, Panel } from "@/components/ui";
 
 type Props = {
@@ -34,6 +37,8 @@ type Props = {
   practiceCandidates?: PracticeCandidate[];
   ddragonVersion?: string;
   idToKey?: Record<number, string>;
+  /** Abre “Histórico detalhado” (calendário / heatmap / padrões). URL `?deep=1`. */
+  deepOpen?: boolean;
 };
 
 function timingDecision(
@@ -62,7 +67,7 @@ function timingDecision(
       actions: [
         { label: "Abrir Coach", href: "/coach", kind: "primary" },
         {
-          label: "Abrir Hoje",
+          label: "Início",
           href: prepHref ?? "/",
           kind: "secondary",
         },
@@ -89,7 +94,7 @@ function timingDecision(
                 ...fromAlerts.actions,
               ]),
           {
-            label: "Abrir Hoje",
+            label: "Início",
             href: prepHref ?? "/",
             kind: "ghost" as const,
           },
@@ -106,7 +111,7 @@ function timingDecision(
         actions: [
           { label: "Abrir Coach", href: "/coach", kind: "primary" },
           {
-            label: "Abrir Hoje",
+            label: "Início",
             href: prepHref ?? "/",
             kind: "secondary",
           },
@@ -120,7 +125,7 @@ function timingDecision(
         detail: "Sincronize mais partidas para horários e dias mais claros.",
         actions: [
           {
-            label: "Abrir Hoje",
+            label: "Início",
             href: prepHref ?? "/",
             kind: "primary",
           },
@@ -206,12 +211,12 @@ function BigCard({
         ? "border-amber-500/30 bg-amber-500/5"
         : "border-[var(--border)] bg-[var(--surface)]";
   return (
-    <Panel className={`space-y-1.5 p-3 sm:p-4 ${border}`}>
+    <Panel strong className={`space-y-1.5 p-3 sm:p-4 ${border}`}>
       <p className="data-label">{title}</p>
       <p className="text-base font-semibold text-[var(--foreground)] sm:text-lg">
         {verb}
       </p>
-      <p className="text-xl font-semibold tabular text-[var(--alttab)] sm:text-2xl">
+      <p className="text-2xl font-semibold tabular-nums text-[var(--alttab)] sm:text-3xl">
         {metric}
       </p>
       <p className="text-xs text-[var(--muted)] sm:text-sm">{hint}</p>
@@ -292,6 +297,7 @@ export function TimingDecisionPanel({
   practiceCandidates = [],
   ddragonVersion = "",
   idToKey = {},
+  deepOpen = false,
 }: Props) {
   const decision = useMemo(
     () =>
@@ -308,30 +314,36 @@ export function TimingDecisionPanel({
   const bestHour = temporal.bestPlayWindow;
   const bestDay = temporal.bestDay;
   const alerts = temporal.alerts ?? [];
+  const [historyOpen, setHistoryOpen] = useState(deepOpen);
 
   return (
-    <div className="space-y-8">
-      {/* 1. Agora */}
+    <div className="space-y-6">
+      {/* 1. Resumo → decisão canônica vive em Hoje */}
       <section className="space-y-3">
         <SectionHead
           eyebrow="1 · Agora"
-          title="Tomada de decisão"
-          hint="Sinal da sessão e avisos do histórico salvo."
+          title="Contexto para timing"
+          hint="A decisão de filar fica em Hoje. Aqui: avisos e números de quando jogar."
         />
-        <DecisionCard decision={decision} />
+        <Panel className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
+          <div className="min-w-0">
+            <p className="data-label">Resumo da sessão</p>
+            <p className="mt-0.5 text-sm font-semibold text-[var(--foreground)]">
+              {decision.verb}
+            </p>
+            <p className="mt-0.5 line-clamp-2 text-xs text-[var(--muted-strong)]">
+              {decision.detail}
+            </p>
+          </div>
+          <Button href={prepHref} size="sm">
+            Início
+          </Button>
+        </Panel>
         <div className="space-y-2">
           <p className="text-sm font-semibold text-[var(--foreground)]">
             Avisos
           </p>
           <AlertList alerts={alerts} />
-        </div>
-        <div className="flex flex-wrap gap-2">
-          <Button href="/coach" size="sm">
-            Abrir Coach
-          </Button>
-          <Button href={prepHref} variant="secondary" size="sm">
-            Abrir Hoje
-          </Button>
         </div>
         {practiceCandidates.length > 0 && ddragonVersion ? (
           <PracticeNormalsPanel
@@ -343,12 +355,17 @@ export function TimingDecisionPanel({
         ) : null}
       </section>
 
-      {/* 2. Âncoras */}
-      <section className="space-y-3">
+      {/* 2. Leitura rápida — tendência PDL + âncoras */}
+      <section className="space-y-4">
         <SectionHead
-          eyebrow="2 · Âncoras"
-          title="Horário, dia e freio"
-          hint="Três âncoras do seu histórico para decidir a fila."
+          eyebrow="2 · Tendência"
+          title="PDL e âncoras (7 dias)"
+          hint="Tendência via snapshots — PDL do dia está no placar de Hoje (após sync)."
+        />
+        <PlayerScorecardCard
+          temporal={temporal}
+          calendar={calendar}
+          days={7}
         />
         <div className="grid gap-3 sm:grid-cols-3">
           <BigCard
@@ -375,71 +392,88 @@ export function TimingDecisionPanel({
           />
           <StopCard temporal={temporal} />
         </div>
-      </section>
-
-      {/* 3. Seu ritmo */}
-      <section>
-        <SectionHead
-          eyebrow="3 · Seu ritmo"
-          title="PDL no histórico"
-          hint="Calendário dos últimos 28 dias e onde você ganha ou perde PDL."
-        />
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
-          <div className="min-w-0">
-            {calendar.length > 0 ? (
-              <LpCalendarGrid calendar={calendar} />
-            ) : (
-              <Panel className="p-3 text-sm text-[var(--muted)]">
-                Sem snapshots de elo ainda — sincronize ranked para montar o
-                calendário.
-              </Panel>
-            )}
-          </div>
-          <div className="min-w-0">
-            {lpInsights ? (
-              <LpInsightsPanel
-                insights={lpInsights}
-                currentPatch={currentPatch}
-                patchNote={patchNote}
-                simpleLabels
-                hideCalendar
-                barsOnly
-              />
-            ) : (
-              <Panel className="p-3 text-sm text-[var(--muted)]">
-                Sem ledger de PDL ainda.
-              </Panel>
-            )}
-          </div>
+        <div className="space-y-2">
+          <p className="text-sm font-semibold text-[var(--foreground)]">
+            Padrões acionáveis
+          </p>
+          <ActionablePatternGrid temporal={temporal} />
         </div>
       </section>
 
-      {/* 4. Padrões acionáveis + scorecard + heatmap */}
-      <section className="space-y-3">
-        <SectionHead
-          eyebrow="4 · Padrões acionáveis"
-          title="O que fazer com o histórico"
-          hint="Limite de sessão, pausa, evitar agora e mapa dia × horário."
-        />
-        <PlayerRhythmPanels temporal={temporal} calendar={calendar} />
-      </section>
-
-      {/* 5. Detalhe */}
-      <details className="group rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] open:shadow-[var(--shadow-sm)]">
+      {/* Exploração sob demanda */}
+      <details
+        open={historyOpen}
+        onToggle={(e) => setHistoryOpen(e.currentTarget.open)}
+        className="group rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] open:shadow-[var(--shadow-sm)]"
+      >
         <summary className="cursor-pointer list-none px-4 py-3 text-sm font-semibold text-[var(--foreground)] marker:content-none [&::-webkit-details-marker]:hidden">
           <span className="flex items-center justify-between gap-2">
-            Detalhe completo dos padrões
+            Histórico detalhado
             <span className="text-xs font-normal text-[var(--muted)] group-open:hidden">
-              expandir
+              calendário · heatmap · padrões
             </span>
           </span>
         </summary>
-        <div className="border-t border-[var(--border)] px-3 pb-4 pt-3 sm:px-4">
-          <PerformanceInsights
-            temporal={temporal}
-            overallWr={overallWr}
-            embedded
-          />
+        <div className="space-y-8 border-t border-[var(--border)] px-3 pb-4 pt-4 sm:px-4">
+          <section>
+            <SectionHead
+              eyebrow="3 · Seu ritmo"
+              title="PDL no histórico"
+              hint="Calendário dos últimos 28 dias e onde você ganha ou perde PDL."
+            />
+            <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,18rem)_minmax(0,1fr)]">
+              <div className="min-w-0">
+                {calendar.length > 0 ? (
+                  <LpCalendarGrid calendar={calendar} />
+                ) : (
+                  <Panel className="p-3 text-sm text-[var(--muted)]">
+                    Sem snapshots de elo ainda — sincronize ranked para montar o
+                    calendário.
+                  </Panel>
+                )}
+              </div>
+              <div className="min-w-0">
+                {lpInsights ? (
+                  <LpInsightsPanel
+                    insights={lpInsights}
+                    currentPatch={currentPatch}
+                    patchNote={patchNote}
+                    simpleLabels
+                    hideCalendar
+                    barsOnly
+                  />
+                ) : (
+                  <Panel className="p-3 text-sm text-[var(--muted)]">
+                    Sem ledger de PDL ainda.
+                  </Panel>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section className="space-y-3">
+            <SectionHead
+              eyebrow="4 · Mapa"
+              title="Dia × horário"
+              hint="Onde o histórico costuma render acima ou abaixo da média."
+            />
+            <Panel className="p-3 sm:p-4">
+              <HourDowHeatmap temporal={temporal} />
+            </Panel>
+          </section>
+
+          <section className="space-y-3">
+            <SectionHead
+              eyebrow="5 · Detalhe"
+              title="Padrões completos"
+              hint="Análise temporal completa do histórico."
+            />
+            <PerformanceInsights
+              temporal={temporal}
+              overallWr={overallWr}
+              embedded
+            />
+          </section>
         </div>
       </details>
     </div>
