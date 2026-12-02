@@ -14,6 +14,9 @@ export async function GET(request: NextRequest) {
     const tierParam = searchParams.get("tier");
     const divisionParam = searchParams.get("division");
     const rankedRaw = searchParams.get("ranked");
+    const force =
+      searchParams.get("force") === "1" ||
+      searchParams.get("refresh") === "1";
 
     if (!Number.isFinite(championId) || championId <= 0) {
       return NextResponse.json({ error: "championId inválido" }, { status: 400 });
@@ -57,6 +60,7 @@ export async function GET(request: NextRequest) {
       band,
       tier,
       division,
+      force,
     });
 
     return NextResponse.json({ meta });

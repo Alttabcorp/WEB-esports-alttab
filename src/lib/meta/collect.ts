@@ -372,7 +372,7 @@ function aggregateGames(games: ChampGame[]): Omit<
 }
 
 export async function collectChampionMeta(
-  input: MetaCollectInput,
+  input: MetaCollectInput & { force?: boolean },
 ): Promise<MetaChampionResult> {
   const platform = input.platform as PlatformRegion;
   const key = normalizeKey(
@@ -383,8 +383,10 @@ export async function collectChampionMeta(
     input.division,
   );
 
-  const fresh = await getFreshSnapshot(key);
-  if (fresh) return fresh;
+  if (!input.force) {
+    const fresh = await getFreshSnapshot(key);
+    if (fresh) return fresh;
+  }
 
   const routing = resolveRouting(platform);
   const client = getRiotClient();
