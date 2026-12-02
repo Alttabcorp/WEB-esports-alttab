@@ -291,7 +291,32 @@ class RiotClient {
       `/lol/summoner/v4/summoners/${encodeURIComponent(summonerId)}`,
     );
   }
+
+  /** Champion-Mastery-V4 — um campeão. 204/404 se nunca jogou. */
+  getChampionMasteryByPuuid(
+    platform: PlatformRegion,
+    puuid: string,
+    championId: number,
+  ): Promise<ChampionMasteryDto> {
+    return this.fetchJson(
+      platformHost(platform),
+      `/lol/champion-mastery/v4/champion-masteries/by-puuid/${encodeURIComponent(puuid)}/by-champion/${championId}`,
+    );
+  }
 }
+
+export type ChampionMasteryDto = {
+  puuid?: string;
+  championId: number;
+  championLevel: number;
+  championPoints: number;
+  lastPlayTime?: number;
+  championPointsSinceLastLevel: number;
+  championPointsUntilNextLevel: number;
+  markRequiredForNextLevel?: number;
+  tokensEarned?: number;
+  chestGranted?: boolean;
+};
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
