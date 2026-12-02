@@ -181,6 +181,23 @@ export default async function LivePage() {
         payload={payload}
         extra={
           <>
+            <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+              <p className="text-sm font-semibold text-[var(--foreground)]">
+                Coach (2º monitor)
+              </p>
+              <p className="mt-1 text-xs text-[var(--muted)]">
+                Decisão + glance do Live Client — Browser Source transparente.
+                Prefira ~420×220.
+              </p>
+              <div className="mt-3 flex flex-wrap gap-2">
+                <Button href="/overlay/coach" size="sm" variant="secondary">
+                  Abrir overlay
+                </Button>
+                <Button href="/coach" size="sm" variant="ghost">
+                  Coach completo
+                </Button>
+              </div>
+            </div>
             <ObsMasterySourceCard
               options={masteryOptions}
               ddragonVersion={ddragonVersion}
