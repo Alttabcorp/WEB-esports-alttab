@@ -1,29 +1,30 @@
 import { MatchHistoryPanel } from "@/components/MatchHistoryPanel";
 import { PrepGate } from "@/components/PrepGate";
 import { Button } from "@/components/ui";
-import { findPlayerByPuuid, listMatchHistory } from "@/lib/db/persist";
-import { loadPrepContext } from "@/lib/prep/loadPrepContext";
+import { getChampionIdToKey, getDdragonVersion } from "@/lib/ddragon";
+import { getAppProfile, listMatchHistory } from "@/lib/db/persist";
 
 export default async function HistoricoPage() {
-  const ctx = await loadPrepContext();
+  const profile = await getAppProfile();
 
-  if (!ctx.ok) {
+  if (!profile) {
     return (
       <PrepGate
-        title={ctx.title}
-        detail={ctx.detail}
-        configOnly={ctx.kind === "no_profile"}
+        title="Configure o perfil"
+        detail="Salve seu invocador em Config para usar Preparar, Ranking e Quando."
+        configOnly
       />
     );
   }
 
-  const dbPlayer = await findPlayerByPuuid(ctx.profile.puuid);
-  const matches = dbPlayer
-    ? await listMatchHistory(dbPlayer.id, ctx.profile.puuid, {
-        count: 80,
-        queue: "all",
-      })
-    : [];
+  const ddragonVersion = await getDdragonVersion();
+  const [idToKey, matches] = await Promise.all([
+    getChampionIdToKey(ddragonVersion),
+    listMatchHistory(profile.playerId, profile.puuid, {
+      count: 80,
+      queue: "all",
+    }),
+  ]);
 
   return (
     <div className="space-y-4 pb-8">
@@ -38,10 +39,10 @@ export default async function HistoricoPage() {
 
       <MatchHistoryPanel
         matches={matches}
-        ddragonVersion={ctx.ddragonVersion}
-        idToKey={ctx.idToKey}
-        platform={ctx.profile.platform}
-        puuid={ctx.profile.puuid}
+        ddragonVersion={ddragonVersion}
+        idToKey={idToKey}
+        platform={profile.platform}
+        puuid={profile.puuid}
       />
 
       <div className="flex flex-wrap gap-2 border-t border-[var(--border)] pt-4">

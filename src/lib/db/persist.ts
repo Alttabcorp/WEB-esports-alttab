@@ -1,5 +1,6 @@
 import { Prisma } from "@/generated/prisma/client";
 import { AGGREGATE_TTL_MS } from "@/lib/cache/matches";
+import { getRedis, redisSetJson } from "@/lib/cache/redis";
 import { db } from "@/lib/db";
 import {
   findAllies,
@@ -19,7 +20,10 @@ import type {
   SummonerDto,
 } from "@/lib/riot/types";
 import { QUEUE_IDS } from "@/lib/riot/types";
-import { extractTimelineSignals } from "@/lib/stats/timelineSignals";
+import {
+  extractTimelineSignals,
+  type TimelineSignals,
+} from "@/lib/stats/timelineSignals";
 import {
   clampAnalysisMatchCount,
   clampMatchCount,
@@ -104,7 +108,7 @@ export async function getStoredMatchesForPlayer(
       playerId,
       ...(queueFilter ? { match: queueFilter } : {}),
     },
-    include: { match: true },
+    select: { match: { select: { payload: true } } },
     orderBy: { match: { gameCreation: "desc" } },
     take,
   });
@@ -155,6 +159,73 @@ export type MatchHistoryRow = {
   lpDeltaSource: "snapshot" | "estimate" | null;
 };
 
+const TIMELINE_SIGNALS_TTL_SECONDS = 30 * 24 * 60 * 60;
+
+function timelineSignalsKey(matchId: string, puuid: string) {
+  return `lp:tlsig:v1:${matchId}:${puuid}`;
+}
+
+/**
+ * Sinais derivados da timeline (imutáveis). Timeline crua tem ~800 KB:
+ * só é lida do Postgres em cache miss do Redis.
+ */
+async function loadTimelineSignals(
+  items: { matchId: string; dto: MatchDto }[],
+  puuid: string,
+): Promise<Map<string, TimelineSignals>> {
+  const out = new Map<string, TimelineSignals>();
+  if (items.length === 0) return out;
+
+  const keys = items.map((i) => timelineSignalsKey(i.matchId, puuid));
+  let cached: (string | null)[] = [];
+  try {
+    cached = await getRedis().mget(...keys);
+  } catch {
+    cached = [];
+  }
+
+  const missing: { matchId: string; dto: MatchDto }[] = [];
+  items.forEach((item, i) => {
+    const raw = cached[i];
+    if (raw) {
+      try {
+        out.set(item.matchId, JSON.parse(raw) as TimelineSignals);
+        return;
+      } catch {
+        // cache corrompido — recalcula
+      }
+    }
+    missing.push(item);
+  });
+  if (missing.length === 0) return out;
+
+  const dtoById = new Map(missing.map((m) => [m.matchId, m.dto]));
+  for (const m of missing) {
+    const row = await db.match.findUnique({
+      where: { matchId: m.matchId },
+      select: { timeline: true },
+    });
+    if (!row?.timeline) continue;
+    const signals = extractTimelineSignals(
+      dtoById.get(m.matchId)!,
+      row.timeline as unknown as MatchTimelineDto,
+      puuid,
+    );
+    if (!signals) continue;
+    out.set(m.matchId, signals);
+    try {
+      await redisSetJson(
+        timelineSignalsKey(m.matchId, puuid),
+        signals,
+        TIMELINE_SIGNALS_TTL_SECONDS,
+      );
+    } catch {
+      // Redis offline — segue sem cache
+    }
+  }
+  return out;
+}
+
 /** Histórico recente a partir do Postgres (sem Riot). */
 export async function listMatchHistory(
   playerId: string,
@@ -171,10 +242,36 @@ export async function listMatchHistory(
       playerId,
       ...(queueFilter ? { match: queueFilter } : {}),
     },
-    include: { match: true },
+    select: {
+      win: true,
+      championId: true,
+      items: true,
+      enemyChampionId: true,
+      match: {
+        select: {
+          matchId: true,
+          gameCreation: true,
+          gameDuration: true,
+          queueId: true,
+          gameVersion: true,
+          payload: true,
+          timelineFetchedAt: true,
+        },
+      },
+    },
     orderBy: { match: { gameCreation: "desc" } },
     take: count,
   });
+
+  const signalsByMatch = await loadTimelineSignals(
+    rows
+      .filter((r) => r.match.timelineFetchedAt != null)
+      .map((r) => ({
+        matchId: r.match.matchId,
+        dto: r.match.payload as unknown as MatchDto,
+      })),
+    puuid,
+  );
 
   const matchDtos: MatchDto[] = [];
   const built: Omit<MatchHistoryRow, "lpDelta" | "lpDeltaSource">[] = [];
@@ -184,13 +281,8 @@ export async function listMatchHistory(
     const me = dto.info.participants.find((p) => p.puuid === puuid);
     if (!me) continue;
     matchDtos.push(dto);
-    const timeline = row.match.timeline
-      ? (row.match.timeline as unknown as MatchTimelineDto)
-      : null;
-    const tl =
-      timeline != null
-        ? extractTimelineSignals(dto, timeline, puuid)
-        : null;
+    const hasTimeline = row.match.timelineFetchedAt != null;
+    const tl = signalsByMatch.get(row.match.matchId) ?? null;
     const enemyId = row.enemyChampionId;
     const enemy =
       enemyId != null
@@ -255,7 +347,7 @@ export async function listMatchHistory(
         ch?.soloKills != null && Number.isFinite(Number(ch.soloKills))
           ? Number(ch.soloKills)
           : null,
-      hasTimeline: timeline != null,
+      hasTimeline,
       goldDiffAt10: tl?.goldDiffAt10 ?? null,
       csAt10: tl?.csAt10 ?? null,
       deathsBefore10: tl?.deathsBefore10 ?? null,
@@ -912,7 +1004,10 @@ export async function persistAnalysisRun(input: {
 export async function getMatchFromDb(
   matchId: string,
 ): Promise<MatchDto | null> {
-  const row = await db.match.findUnique({ where: { matchId } });
+  const row = await db.match.findUnique({
+    where: { matchId },
+    select: { payload: true },
+  });
   if (!row) return null;
   return row.payload as unknown as MatchDto;
 }

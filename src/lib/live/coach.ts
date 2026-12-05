@@ -9,7 +9,11 @@ import { normalizeRole, type RoleKey } from "@/lib/stats/roles";
 import { wilsonLowerBound, winRate } from "@/lib/stats/wilson";
 import { getRiotClient, RiotApiError } from "@/lib/riot/client";
 import type { PlatformRegion } from "@/lib/riot/regions";
-import type { CurrentGameInfo, CurrentGameParticipant } from "@/lib/riot/types";
+import type {
+  CurrentGameInfo,
+  CurrentGameParticipant,
+  MatchDto,
+} from "@/lib/riot/types";
 import { scoutLobby } from "@/lib/live/lobbyScout";
 import {
   guessLanerFromHistory,
@@ -132,16 +136,19 @@ async function buildPersonalTips(
   puuid: string,
   championId: number,
   enemyChampionId: number | null,
+  preloaded?: MatchDto[],
 ): Promise<
   Omit<
     LiveCoachTips,
     "notes" | "championId" | "vsLanerBuild" | "vsCompBuild"
   >
 > {
-  const matches = await getStoredMatchesForPlayer(playerId, {
-    count: 200,
-    queue: "ranked",
-  });
+  const matches =
+    preloaded ??
+    (await getStoredMatchesForPlayer(playerId, {
+      count: 200,
+      queue: "ranked",
+    }));
 
   let games = 0;
   let wins = 0;
@@ -359,18 +366,24 @@ export async function getLiveCoachPayload(
 
   if (player) {
     const enemyIds = enemies.map((e) => e.championId);
+    const matches = await getStoredMatchesForPlayer(player.id, {
+      count: 200,
+      queue: "ranked",
+    });
     const [personal, adapt] = await Promise.all([
       buildPersonalTips(
         player.id,
         puuid,
         me.championId,
         enemyLaner?.championId ?? null,
+        matches,
       ),
       buildAdaptTips(
         puuid,
         me.championId,
         enemyLaner?.championId ?? null,
         enemyIds,
+        matches,
       ),
     ]);
 
@@ -524,22 +537,25 @@ export async function buildAdaptTips(
   myChampionId: number,
   enemyLanerId: number | null,
   enemyChampionIds: number[],
+  preloaded?: MatchDto[],
 ): Promise<AdaptTips> {
   const notes: string[] = [];
-  const player = await findPlayerByPuuid(puuid);
-  if (!player) {
-    return {
-      myChampionId,
-      vsLanerBuild: null,
-      vsCompBuild: null,
-      notes: ["Jogador ainda não está no banco — sincronize o perfil."],
-    };
+  let matches = preloaded;
+  if (!matches) {
+    const player = await findPlayerByPuuid(puuid);
+    if (!player) {
+      return {
+        myChampionId,
+        vsLanerBuild: null,
+        vsCompBuild: null,
+        notes: ["Jogador ainda não está no banco — sincronize o perfil."],
+      };
+    }
+    matches = await getStoredMatchesForPlayer(player.id, {
+      count: 200,
+      queue: "ranked",
+    });
   }
-
-  const matches = await getStoredMatchesForPlayer(player.id, {
-    count: 200,
-    queue: "ranked",
-  });
 
   const uniqueEnemies = [...new Set(enemyChampionIds.filter((id) => id > 0))];
   const lanerBuilds = new Map<string, BuildBucket>();
