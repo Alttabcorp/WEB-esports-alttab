@@ -45,6 +45,7 @@ import { toDecisionFromSessionAdvice } from "@/lib/alerts/decision";
 import { ChampionIcon } from "./ChampionIcon";
 import { ConfidenceBadge } from "./ConfidenceBadge";
 import { DecisionCard } from "./DecisionCard";
+import { ItemAdherence } from "./ItemAdherence";
 import { RunePageIcons } from "./RunePageIcons";
 import { SessionAdviceAlert } from "./SessionAdviceAlert";
 import { StaleLpHint } from "./StaleLpHint";
@@ -982,6 +983,37 @@ export function MatchCoachScreen({
     if (!dynamicBuild?.nextItemId) return null;
     return { id: dynamicBuild.nextItemId, index: dynamicBuild.nextIndex };
   }, [dynamicBuild]);
+
+  const prevLegendaries = useRef<{ champ: number; ids: Set<number> } | null>(null);
+  const lastRecommended = useRef<number | null>(null);
+  const gameTime = lcd?.game?.gameTime ?? null;
+  useEffect(() => {
+    if (uiPhase !== "inGame" || !myChampionId || itemById.size === 0 || gameTime == null) return;
+    const legendaries = new Set(
+      [...ownedIds].filter((id) => itemById.get(id)?.rank === "legendary"),
+    );
+    const prev = prevLegendaries.current;
+    prevLegendaries.current = { champ: myChampionId, ids: legendaries };
+    if (!prev || prev.champ !== myChampionId) return;
+    const rec = lastRecommended.current;
+    for (const id of legendaries) {
+      if (prev.ids.has(id)) continue;
+      fetch("/api/live/item-advice", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          championId: myChampionId,
+          gameTime,
+          rec: rec != null && itemById.get(rec)?.rank === "legendary" ? rec : null,
+          bought: id,
+        }),
+      }).catch(() => {});
+    }
+  }, [uiPhase, myChampionId, ownedIds, itemById, gameTime]);
+  // Depois do registro acima: a compra precisa ver a recomendação anterior.
+  useEffect(() => {
+    lastRecommended.current = nextItem?.id ?? null;
+  }, [nextItem]);
 
   const situational = useMemo(() => {
     if (!dynamicBuild || itemById.size === 0) return [];
@@ -2251,6 +2283,7 @@ export function MatchCoachScreen({
               </p>
             </section>
           )}
+          <ItemAdherence />
           <Button
             variant="secondary"
             onClick={() => {
