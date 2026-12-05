@@ -1,8 +1,7 @@
 import { Button } from "@/components/ui";
-import {
-  ObsUrlCopyList,
-  type ObsSourceItem,
-} from "@/components/ObsUrlCopyList";
+import { Suspense } from "react";
+import { LiveSections, type LiveSection } from "@/components/LiveSections";
+import { ObsDayScoreSourceCard } from "@/components/ObsDayScoreSourceCard";
 import { ObsMasterySourceCard } from "@/components/ObsMasterySourceCard";
 import { ObsMascotSourceCard } from "@/components/ObsMascotSourceCard";
 import { ObsRecapSourceCard } from "@/components/ObsRecapSourceCard";
@@ -25,33 +24,6 @@ import { buildContextualPool } from "@/lib/stats/contextualPool";
 import type { RoleKey } from "@/lib/stats/roles";
 import type { QueueFilter } from "@/lib/riot/types";
 import Link from "next/link";
-
-const OBS_SOURCES: ObsSourceItem[] = [
-  {
-    id: "day-active",
-    label: "Placar do dia (fila ativa)",
-    path: "/overlay/day",
-    hint: "Elo atual, W–L e ΔPDL da fila acompanhada.",
-    sizeHint: "560 × 140",
-    queue: "active",
-  },
-  {
-    id: "day-solo",
-    label: "Placar Solo/Duo",
-    path: "/overlay/day?queue=solo",
-    hint: "Só Solo/Duo — elo + placar do dia.",
-    sizeHint: "560 × 140",
-    queue: "solo",
-  },
-  {
-    id: "day-flex",
-    label: "Placar Flex",
-    path: "/overlay/day?queue=flex",
-    hint: "Só Flex — elo + placar do dia.",
-    sizeHint: "560 × 140",
-    queue: "flex",
-  },
-];
 
 export default async function LivePage() {
   const profile = await getAppProfile();
@@ -160,41 +132,76 @@ export default async function LivePage() {
       }
     : null;
 
-  return (
-    <div className="mx-auto flex max-w-2xl flex-col gap-6 py-4 sm:py-8">
-      <div>
-        <p className="data-label">Transmissão</p>
-        <h1 className="mt-1 type-display text-3xl text-[var(--foreground)]">
-          Live
-        </h1>
-        <p className="mt-2 max-w-prose text-sm text-[var(--muted-strong)]">
-          Prévia do que vai no OBS + URL para copiar.{" "}
-          <span className="text-[var(--muted)]">
-            {profile.gameName}#{profile.tagLine}
-          </span>
-        </p>
-        <div className="mt-4 flex flex-wrap gap-2">
-          <Button href="/coach" size="sm" variant="ghost">
-            Coach
-          </Button>
-          <Button href="/" size="sm" variant="ghost">
-            Início
-          </Button>
-        </div>
-      </div>
+  const mainChampionName =
+    masteryOptions.find((o) => o.championId === initialMasteryId)?.championName ?? null;
 
-      <ObsUrlCopyList
-        sources={OBS_SOURCES}
-        payload={payload}
-        extra={
-          <>
-            <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
-              <p className="text-sm font-semibold text-[var(--foreground)]">
-                Coach (2º monitor)
-              </p>
+  const sections: LiveSection[] = [
+    {
+      id: "placar",
+      label: "Placar",
+      hint: "Elo e saldo do dia — escolha a fila no card.",
+      items: [{ id: "dia", label: "Placar do dia", content: <ObsDayScoreSourceCard payload={payload} /> }],
+    },
+    {
+      id: "partida",
+      label: "Partida",
+      hint: "Acompanham a partida: maestria do campeão em jogo e resumo logo após o fim.",
+      items: [
+        {
+          id: "maestria",
+          label: "Maestria",
+          content: (
+            <ObsMasterySourceCard
+              options={masteryOptions}
+              ddragonVersion={ddragonVersion}
+              initialChampionId={initialMasteryId}
+            />
+          ),
+        },
+        {
+          id: "resumo",
+          label: "Resumo pós-jogo",
+          content: <ObsRecapSourceCard ddragonVersion={ddragonVersion} />,
+        },
+      ],
+    },
+    {
+      id: "mascote",
+      label: "Mascote",
+      hint: "Modelo 3D que reage aos eventos da partida.",
+      items: [{ id: "mascote", label: "Mascote 3D", content: <ObsMascotSourceCard /> }],
+    },
+    {
+      id: "painel",
+      label: "Painel rotativo",
+      hint: "Placar, maestria e resumo num só Browser Source — use no lugar dos cards individuais, não junto.",
+      items: [
+        {
+          id: "painel",
+          label: "Painel rotativo",
+          content: (
+            <ObsRotatorSourceCard
+              mainChampionId={initialMasteryId}
+              mainChampionName={mainChampionName}
+            />
+          ),
+        },
+      ],
+    },
+    {
+      id: "monitor",
+      label: "2º monitor",
+      hint: "Para você durante a partida — não coloque na transmissão.",
+      items: [
+        {
+          id: "coach",
+          label: "Coach",
+          content: (
+            <li className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-4">
+              <p className="text-sm font-semibold text-[var(--foreground)]">Coach compacto</p>
               <p className="mt-1 text-xs text-[var(--muted)]">
-                Decisão + glance do Live Client — Browser Source transparente.
-                Prefira ~420×220.
+                Decisão do momento, KDA e ouro pelo Live Client. Browser Source ou janela
+                no 2º monitor, ~420 × 220. A tela completa tem build, itens e confronto.
               </p>
               <div className="mt-3 flex flex-wrap gap-2">
                 <Button href="/overlay/coach" size="sm" variant="secondary">
@@ -204,30 +211,33 @@ export default async function LivePage() {
                   Coach completo
                 </Button>
               </div>
-            </div>
-            <ObsMasterySourceCard
-              options={masteryOptions}
-              ddragonVersion={ddragonVersion}
-              initialChampionId={initialMasteryId}
-            />
-            <ObsMascotSourceCard />
-            <ObsRecapSourceCard ddragonVersion={ddragonVersion} />
-            <ObsRotatorSourceCard
-              mainChampionId={initialMasteryId}
-              mainChampionName={
-                masteryOptions.find((o) => o.championId === initialMasteryId)?.championName ?? null
-              }
-            />
-          </>
-        }
-      />
+            </li>
+          ),
+        },
+      ],
+    },
+  ];
 
-      <p className="text-center text-[11px] text-[var(--muted)]">
-        Placar ~20s · maestria ~30s (cache Riot).{" "}
-        <Link href="/config" className="text-[var(--alttab)] hover:underline">
-          Config
-        </Link>
-      </p>
+  return (
+    <div className="mx-auto flex max-w-2xl flex-col gap-6 py-4 sm:py-8">
+      <div>
+        <p className="data-label">Transmissão</p>
+        <h1 className="mt-1 type-display text-3xl text-[var(--foreground)]">Live</h1>
+        <p className="mt-2 max-w-prose text-sm text-[var(--muted-strong)]">
+          Cada card é a prévia do Browser Source: copie a URL e cole no OBS (fundo
+          transparente).{" "}
+          <span className="text-[var(--muted)]">
+            {profile.gameName}#{profile.tagLine} ·{" "}
+            <Link href="/config" className="text-[var(--alttab)] hover:underline">
+              Config
+            </Link>
+          </span>
+        </p>
+      </div>
+
+      <Suspense fallback={null}>
+        <LiveSections sections={sections} />
+      </Suspense>
     </div>
   );
 }
