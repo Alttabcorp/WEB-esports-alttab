@@ -14,7 +14,7 @@ export type BuildCandidate = {
   games: number;
   wins: number;
   wr?: number;
-  source: "saved" | "vs-laner" | "vs-comp" | "personal";
+  source: "saved" | "vs-laner" | "vs-comp" | "personal" | "community";
   label: string;
   /** Build salva: id opcional para debug. */
   savedId?: string;
@@ -124,6 +124,8 @@ export function resolveDynamicBuild(input: {
   vsLaner: BuildCandidate | null;
   vsComp: BuildCandidate | null;
   saved?: BuildCandidate[];
+  /** Só entra quando não há build salva nem histórico seu. */
+  community?: BuildCandidate | null;
   enemyLanerId?: number | null;
   /** Nome do laner inimigo (ex.: Zed) para label da build cadastrada. */
   enemyLanerLabel?: string | null;
@@ -143,6 +145,21 @@ export function resolveDynamicBuild(input: {
   const usable = candidates.filter(
     (c) => c.source === "saved" || c.games > 0,
   );
+  if (usable.length === 0 && input.community?.items.length) {
+    const c = input.community;
+    const next = nextMissingItem(c.items, owned);
+    return {
+      items: c.items,
+      nextItemId: next?.id ?? null,
+      nextIndex: next?.index ?? c.items.length,
+      source: "community",
+      label: c.label,
+      wr: 0,
+      games: c.games,
+      reason: `sem histórico seu neste campeão · build típica de ${c.games} partidas de outros jogadores`,
+      ownedOverlap: countOwnedOverlap(c.items, owned),
+    };
+  }
   if (usable.length === 0) return null;
 
   let best: {

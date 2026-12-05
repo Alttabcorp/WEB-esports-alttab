@@ -7,6 +7,34 @@ import {
 } from "./dynamicBuild";
 
 describe("resolveDynamicBuild", () => {
+  const community = {
+    items: [3001, 3002, 3003],
+    games: 40,
+    wins: 0,
+    source: "community" as const,
+    label: "Comunidade",
+  };
+
+  it("comunidade só entra sem histórico seu", () => {
+    const withPersonal = resolveDynamicBuild({
+      ownedIds: [],
+      personal: toBuildCandidate({ items: [1001, 1002], games: 3, wins: 1 }, "personal", "Pessoal"),
+      vsLaner: null,
+      vsComp: null,
+      community,
+    });
+    expect(withPersonal?.source).toBe("personal");
+
+    const fallback = resolveDynamicBuild({
+      ownedIds: [3001],
+      personal: null,
+      vsLaner: null,
+      vsComp: null,
+      community,
+    });
+    expect(fallback).toMatchObject({ source: "community", nextItemId: 3002, games: 40 });
+  });
+
   it("prioriza build vs laner quando há amostra", () => {
     const pick = resolveDynamicBuild({
       ownedIds: [],

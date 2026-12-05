@@ -31,7 +31,8 @@ import { planPurchase } from "@/lib/live/buyNow";
 import { playStyleFromItems, situationalItems } from "@/lib/live/situational";
 import { guessLanerFromTags } from "@/lib/live/guessLanerTags";
 import { adaptBuildOrder } from "@/lib/live/itemAdapt";
-import { historyBuild, type ItemGame } from "@/lib/live/itemPath";
+import { historyBuild, MIN_HISTORY_GAMES, type ItemGame } from "@/lib/live/itemPath";
+import type { CommunityBuildResponse } from "@/app/api/live/community-build/route";
 import {
   buildGoldGlance,
   buildInGameDecision,
@@ -254,6 +255,10 @@ export function MatchCoachScreen({
     championId: number;
     games: ItemGame[];
     timed: number;
+  } | null>(null);
+  const [communityBuild, setCommunityBuild] = useState<{
+    key: string;
+    build: CommunityBuildResponse["build"];
   } | null>(null);
   const [savedBuilds, setSavedBuilds] = useState<SavedChampionBuildView[]>([]);
   const [uiPhase, setUiPhase] = useState<UiPhase>("idle");
@@ -806,7 +811,36 @@ export function MatchCoachScreen({
     };
   }, [uiPhase, myChampionId, itemHistory?.championId]);
 
+  const historyReady = itemHistory?.championId === myChampionId;
+  const needsCommunity =
+    uiPhase === "inGame" &&
+    myChampionId > 0 &&
+    historyReady &&
+    (itemHistory?.games.length ?? 0) < MIN_HISTORY_GAMES &&
+    savedBuilds.length === 0;
+  const communityKey = needsCommunity
+    ? `${myChampionId}|${enemyLanerId ?? 0}|${draftRole}`
+    : null;
+  useEffect(() => {
+    if (!communityKey || communityBuild?.key === communityKey) return;
+    const [champ, enemy, role] = communityKey.split("|");
+    let cancelled = false;
+    fetch(`/api/live/community-build?championId=${champ}&enemyId=${enemy}&role=${role}`)
+      .then((res) => res.json())
+      .then((data: CommunityBuildResponse) => {
+        if (!cancelled) setCommunityBuild({ key: communityKey, build: data.build ?? null });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [communityKey, communityBuild?.key]);
+
   const dynamicBuild = useMemo(() => {
+    const community =
+      communityKey && communityBuild?.key === communityKey && communityBuild.build
+        ? communityBuild.build
+        : null;
     const history =
       itemHistory && itemHistory.championId === myChampionId ? itemHistory : null;
     const historyAll = history ? historyBuild(history.games, ownedIds) : null;
@@ -863,6 +897,20 @@ export function MatchCoachScreen({
           }),
         )
         .filter((c): c is NonNullable<typeof c> => c != null),
+      community: community
+        ? {
+            items: community.items,
+            games: community.games,
+            wins: 0,
+            source: "community",
+            label:
+              community.scope === "matchup"
+                ? `Comunidade · vs ${enemyLanerLabel}`
+                : community.scope === "high"
+                  ? "Comunidade · alto elo"
+                  : "Comunidade · seu elo",
+          }
+        : null,
     });
     if (!pick) return null;
 
@@ -926,6 +974,8 @@ export function MatchCoachScreen({
     itemHistory,
     myChampionId,
     itemById,
+    communityKey,
+    communityBuild,
   ]);
 
   const nextItem = useMemo(() => {
@@ -1712,7 +1762,7 @@ export function MatchCoachScreen({
                     </span>
                   </p>
                   <p className="mt-1 text-sm text-[var(--muted-strong)]">
-                    {dynamicBuild.source === "saved"
+                    {dynamicBuild.source === "saved" || dynamicBuild.source === "community"
                       ? dynamicBuild.reason
                       : `${sampleLabel(dynamicBuild.wr, dynamicBuild.games)} · ${dynamicBuild.reason}`}
                   </p>
@@ -1785,12 +1835,12 @@ export function MatchCoachScreen({
                   ddragonVersion={ddragonVersion}
                   label={dynamicBuild.label}
                   wr={
-                    dynamicBuild.source === "saved"
+                    dynamicBuild.source === "saved" || dynamicBuild.source === "community"
                       ? undefined
                       : dynamicBuild.wr
                   }
                   games={
-                    dynamicBuild.source === "saved"
+                    dynamicBuild.source === "saved" || dynamicBuild.source === "community"
                       ? undefined
                       : dynamicBuild.games
                   }
