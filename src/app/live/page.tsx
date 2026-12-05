@@ -6,6 +6,7 @@ import {
 import { ObsMasterySourceCard } from "@/components/ObsMasterySourceCard";
 import { ObsMascotSourceCard } from "@/components/ObsMascotSourceCard";
 import { ObsRecapSourceCard } from "@/components/ObsRecapSourceCard";
+import { ObsRotatorSourceCard } from "@/components/ObsRotatorSourceCard";
 import {
   findPlayerByPuuid,
   getAppProfile,
@@ -211,6 +212,12 @@ export default async function LivePage() {
             />
             <ObsMascotSourceCard />
             <ObsRecapSourceCard ddragonVersion={ddragonVersion} />
+            <ObsRotatorSourceCard
+              mainChampionId={initialMasteryId}
+              mainChampionName={
+                masteryOptions.find((o) => o.championId === initialMasteryId)?.championName ?? null
+              }
+            />
           </>
         }
       />
