@@ -28,6 +28,7 @@ import {
   evaluateDefense,
 } from "@/lib/live/defenseValue";
 import { planPurchase } from "@/lib/live/buyNow";
+import { playStyleFromItems, situationalItems } from "@/lib/live/situational";
 import { guessLanerFromTags } from "@/lib/live/guessLanerTags";
 import { adaptBuildOrder } from "@/lib/live/itemAdapt";
 import { historyBuild, type ItemGame } from "@/lib/live/itemPath";
@@ -932,6 +933,23 @@ export function MatchCoachScreen({
     return { id: dynamicBuild.nextItemId, index: dynamicBuild.nextIndex };
   }, [dynamicBuild]);
 
+  const situational = useMemo(() => {
+    if (!dynamicBuild || itemById.size === 0) return [];
+    return situationalItems({
+      enemies: enemyTeam.map((p) => ({
+        championId: champIdFromName(p.championName),
+        itemIds: p.items.map((it) => it.itemID).filter((id) => id > 0),
+        kills: p.kills,
+        deaths: p.deaths,
+      })),
+      catalog: itemById,
+      ownedIds,
+      buildItems: dynamicBuild.items,
+      style: playStyleFromItems([...dynamicBuild.items, ...ownedIds], itemById),
+      championName: (id) => champName(id) || "inimigo",
+    });
+  }, [dynamicBuild, itemById, enemyTeam, champIdFromName, ownedIds, champName]);
+
   const buyPlan = useMemo(() => {
     if (!nextItem || !me || itemById.size === 0) return null;
     const plan = planPurchase({
@@ -1777,6 +1795,29 @@ export function MatchCoachScreen({
                       : dynamicBuild.games
                   }
                 />
+              </div>
+            ) : null}
+
+            {situational.length ? (
+              <div className="mt-4 rounded-[var(--radius)] border border-[var(--border)] px-3 py-2">
+                <p className="data-label mb-1.5">Situacional · fora da build</p>
+                <ul className="space-y-1.5">
+                  {situational.map((s) => (
+                    <li key={s.itemId} className="flex items-center gap-2 text-sm">
+                      <Image
+                        src={itemIconUrl(ddragonVersion, s.itemId)}
+                        alt=""
+                        width={24}
+                        height={24}
+                        className="rounded ring-1 ring-[var(--border)]"
+                      />
+                      <span className="font-medium text-[var(--foreground)]">
+                        {itemById.get(s.itemId)?.name ?? s.itemId}
+                      </span>
+                      <span className="text-[var(--muted)]">— {s.reason}</span>
+                    </li>
+                  ))}
+                </ul>
               </div>
             ) : null}
 
