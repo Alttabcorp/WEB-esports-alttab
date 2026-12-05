@@ -38,7 +38,7 @@ export function ObsRotatorSourceCard({
           <p className="text-sm font-semibold text-[var(--foreground)]">Painel rotativo</p>
           <p className="text-xs text-[var(--muted)]">
             Um só Browser Source alternando os cards. Card sem dado sai do rodízio; resumo
-            novo entra na frente.
+            novo entra na frente e sai do rodízio após 1 min.
           </p>
         </div>
         <Button

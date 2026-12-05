@@ -6,6 +6,7 @@ import type { OverlayRecapResponse } from "@/app/api/live/overlay/recap/route";
 import type { OverlayMasteryPayload } from "@/lib/live/overlayMasteryTypes";
 import type { OverlayDayPayload } from "@/lib/live/overlayTypes";
 import type { OverlayRecap } from "@/lib/live/recap";
+import { recapRemainingMs, recapSecsFromParam } from "@/lib/live/recapWindow";
 import { ObsDayScoreFace } from "./ObsDayScoreFace";
 import { ObsMasteryFace } from "./ObsMasteryFace";
 import { ObsRecapFace } from "./ObsRecapFace";
@@ -36,7 +37,8 @@ async function getJson<T>(url: string): Promise<T | null> {
 
 /**
  * Um Browser Source que alterna placar do dia, maestria e resumo da partida.
- * ?cards=day,mastery,recap · ?every=15 (s) · ?masteryId= (champ fora de partida).
+ * ?cards=day,mastery,recap · ?every=15 (s) · ?masteryId= (champ fora de partida)
+ * · ?recapSecs=60 (quanto tempo o resumo fica no rodízio depois de aparecer).
  * Card sem dado no momento sai do rodízio.
  */
 export function ObsRotatorOverlay({ ddragonVersion }: { ddragonVersion: string }) {
@@ -44,6 +46,7 @@ export function ObsRotatorOverlay({ ddragonVersion }: { ddragonVersion: string }
   const cards = useMemo(() => parseCards(search.get("cards")), [search]);
   const everyMs = Math.max(5, Number(search.get("every")) || 15) * 1000;
   const masteryId = Number(search.get("masteryId")) || 0;
+  const recapSecs = recapSecsFromParam(search.get("recapSecs"));
 
   const [day, setDay] = useState<OverlayDayPayload | null>(null);
   const [mastery, setMastery] = useState<OverlayMasteryPayload | null>(null);
@@ -73,7 +76,9 @@ export function ObsRotatorOverlay({ ddragonVersion }: { ddragonVersion: string }
       if (cancelled) return;
       setDay(d && "active" in d ? d : null);
       setMastery(masteryData);
-      const nextRecap = r?.recap ?? null;
+      const fresh = r?.recap ?? null;
+      const nextRecap =
+        fresh && recapRemainingMs(fresh.matchId, recapSecs) > 0 ? fresh : null;
       setRecap(nextRecap);
       // Resumo novo pula a fila uma vez.
       if (nextRecap && nextRecap.matchId !== lastRecapId.current) {
@@ -87,7 +92,7 @@ export function ObsRotatorOverlay({ ddragonVersion }: { ddragonVersion: string }
       cancelled = true;
       window.clearInterval(id);
     };
-  }, [cards, masteryId]);
+  }, [cards, masteryId, recapSecs]);
 
   useEffect(() => {
     const id = window.setInterval(() => {
