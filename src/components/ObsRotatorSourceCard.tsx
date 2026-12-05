@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui";
+import { copyOrPrompt } from "@/lib/clipboard";
 
 const CARDS = [
   { id: "day", label: "Placar do dia" },
@@ -46,13 +47,11 @@ export function ObsRotatorSourceCard({
           variant={copied ? "secondary" : "primary"}
           disabled={picked.length === 0}
           onClick={() => {
-            void navigator.clipboard.writeText(url).then(
-              () => {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 2000);
-              },
-              () => window.prompt("Copie a URL:", url),
-            );
+            void copyOrPrompt(url).then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 2000);
+            });
           }}
         >
           {copied ? "Copiado" : "Copiar URL"}
@@ -89,7 +88,7 @@ export function ObsRotatorSourceCard({
         </label>
       </div>
       <div className="space-y-1 border-t border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
-        <p className="break-all font-mono text-[11px] text-[var(--muted-strong)]">{url}</p>
+        <p className="select-all break-all font-mono text-[11px] text-[var(--muted-strong)]">{url}</p>
         <p className="text-[10px] text-[var(--muted)]">
           Tamanho sugerido no OBS: 640 × 160
           {mainChampionName && picked.includes("mastery")

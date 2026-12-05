@@ -5,6 +5,7 @@ import type { OverlayRecapResponse } from "@/app/api/live/overlay/recap/route";
 import type { OverlayRecap } from "@/lib/live/recap";
 import { Button } from "@/components/ui";
 import { ObsRecapFace } from "./ObsRecapFace";
+import { copyOrPrompt } from "@/lib/clipboard";
 
 /** Card na Live: prévia com a última partida salva + URL do Browser Source. */
 export function ObsRecapSourceCard({ ddragonVersion }: { ddragonVersion: string }) {
@@ -43,13 +44,11 @@ export function ObsRecapSourceCard({ ddragonVersion }: { ddragonVersion: string 
           size="sm"
           variant={copied ? "secondary" : "primary"}
           onClick={() => {
-            void navigator.clipboard.writeText(url).then(
-              () => {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 2000);
-              },
-              () => window.prompt("Copie a URL:", url),
-            );
+            void copyOrPrompt(url).then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 2000);
+            });
           }}
         >
           {copied ? "Copiado" : "Copiar URL"}
@@ -63,7 +62,7 @@ export function ObsRecapSourceCard({ ddragonVersion }: { ddragonVersion: string 
         )}
       </div>
       <div className="space-y-1 border-t border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
-        <p className="break-all font-mono text-[11px] text-[var(--muted-strong)]">{url}</p>
+        <p className="select-all break-all font-mono text-[11px] text-[var(--muted-strong)]">{url}</p>
         <p className="text-[10px] text-[var(--muted)]">Tamanho sugerido no OBS: 640 × 160</p>
       </div>
     </li>

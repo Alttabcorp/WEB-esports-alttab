@@ -11,6 +11,7 @@ import {
 } from "@/lib/live/mascotAnims";
 import { DEFAULT_MASCOT_PUBLIC } from "@/lib/live/mascotPublic";
 import { Button } from "@/components/ui";
+import { copyOrPrompt } from "@/lib/clipboard";
 
 const ObsMascotScene = dynamic(
   () =>
@@ -106,13 +107,9 @@ export function ObsMascotSourceCard() {
   const url = origin ? `${origin}${path}` : path;
 
   const copy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      window.prompt("Copie a URL:", url);
-    }
+    if (!(await copyOrPrompt(url))) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   }, [url]);
 
   const onUpload = useCallback(
@@ -286,7 +283,7 @@ export function ObsMascotSourceCard() {
       </div>
 
       <div className="space-y-1 border-t border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
-        <p className="break-all font-mono text-[11px] text-[var(--muted-strong)]">
+        <p className="select-all break-all font-mono text-[11px] text-[var(--muted-strong)]">
           {url}
         </p>
         <p className="text-[10px] text-[var(--muted)]">

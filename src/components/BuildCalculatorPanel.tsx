@@ -35,6 +35,7 @@ import { ChampionIcon } from "./ChampionIcon";
 import { ChampionPicker } from "./ChampionPicker";
 import { MatchupCommunity } from "./MatchupCommunity";
 import { Button } from "@/components/ui";
+import { copyText } from "@/lib/clipboard";
 
 const GEN_ARCHETYPES: GenArchetype[] = ["damage", "bruiser", "tank"];
 
@@ -516,11 +517,10 @@ export function BuildCalculatorPanel({
       items: filledIds,
       archetypeLabel: selectedBuild?.label,
     });
-    try {
-      await navigator.clipboard.writeText(JSON.stringify(json, null, 2));
+    if (await copyText(JSON.stringify(json, null, 2))) {
       setCopyMsg("JSON copiado.");
       window.setTimeout(() => setCopyMsg(null), 2000);
-    } catch {
+    } else {
       setCopyMsg("Falha ao copiar.");
     }
   }

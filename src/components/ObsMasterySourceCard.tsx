@@ -7,6 +7,7 @@ import type {
 } from "@/lib/live/overlayMasteryTypes";
 import { ObsMasteryFace } from "./ObsMasteryFace";
 import { Button } from "@/components/ui";
+import { copyOrPrompt } from "@/lib/clipboard";
 
 export type MasteryChampOption = {
   championId: number;
@@ -135,13 +136,9 @@ export function ObsMasterySourceCard({
   }, [refresh, trackMode]);
 
   const copy = useCallback(async () => {
-    try {
-      await navigator.clipboard.writeText(url);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2000);
-    } catch {
-      window.prompt("Copie a URL:", url);
-    }
+    if (!(await copyOrPrompt(url))) return;
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 2000);
   }, [url]);
 
   const statusLine =
@@ -273,7 +270,7 @@ export function ObsMasterySourceCard({
       </div>
 
       <div className="space-y-1 border-t border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
-        <p className="break-all font-mono text-[11px] text-[var(--muted-strong)]">
+        <p className="select-all break-all font-mono text-[11px] text-[var(--muted-strong)]">
           {url}
         </p>
         <p className="text-[10px] text-[var(--muted)]">

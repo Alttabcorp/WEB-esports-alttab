@@ -3,6 +3,7 @@
 import { useEffect, useState, useTransition } from "react";
 import { buildBridgeBootstrapBat } from "@/lib/live/bridgeBootstrap";
 import { Button, Panel } from "@/components/ui";
+import { copyOrPrompt } from "@/lib/clipboard";
 
 type Setup = {
   configured: boolean;
@@ -58,9 +59,11 @@ export function BridgeSetupPanel() {
   }, []);
 
   function copy(text: string, label: string) {
-    void navigator.clipboard.writeText(text);
-    setCopied(label);
-    window.setTimeout(() => setCopied(null), 2000);
+    void copyOrPrompt(text).then((ok) => {
+      if (!ok) return;
+      setCopied(label);
+      window.setTimeout(() => setCopied(null), 2000);
+    });
   }
 
   function downloadEnv() {

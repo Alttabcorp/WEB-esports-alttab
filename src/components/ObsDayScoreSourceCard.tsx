@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import type { OverlayDayPayload } from "@/lib/live/overlayTypes";
 import { Button } from "@/components/ui";
 import { ObsDayScoreFace } from "./ObsDayScoreFace";
+import { copyOrPrompt } from "@/lib/clipboard";
 
 type QueuePick = "active" | "solo" | "flex";
 
@@ -50,13 +51,11 @@ export function ObsDayScoreSourceCard({ payload }: { payload: OverlayDayPayload 
           size="sm"
           variant={copied ? "secondary" : "primary"}
           onClick={() => {
-            void navigator.clipboard.writeText(url).then(
-              () => {
-                setCopied(true);
-                window.setTimeout(() => setCopied(false), 2000);
-              },
-              () => window.prompt("Copie a URL:", url),
-            );
+            void copyOrPrompt(url).then((ok) => {
+              if (!ok) return;
+              setCopied(true);
+              window.setTimeout(() => setCopied(false), 2000);
+            });
           }}
         >
           {copied ? "Copiado" : "Copiar URL"}
@@ -92,7 +91,7 @@ export function ObsDayScoreSourceCard({ payload }: { payload: OverlayDayPayload 
         )}
       </div>
       <div className="space-y-1 border-t border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
-        <p className="break-all font-mono text-[11px] text-[var(--muted-strong)]">{url}</p>
+        <p className="select-all break-all font-mono text-[11px] text-[var(--muted-strong)]">{url}</p>
         <p className="text-[10px] text-[var(--muted)]">
           Tamanho sugerido no OBS: 560 × 140 · atualiza a cada ~20 s
         </p>
