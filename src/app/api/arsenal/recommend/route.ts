@@ -1,21 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   getChampionAbilityIcons,
+  getChampionStatsCatalog,
   getDdragonVersion,
   getItemCatalog,
 } from "@/lib/ddragon";
 import { getAppProfile } from "@/lib/db/persist";
 import { resolveRecommendedBuilds } from "@/lib/arsenal/recommendBuild";
 import { fetchMerakiAbilities } from "@/lib/arsenal/merakiAbilities";
+import { patchOf } from "@/lib/meta/community";
+import { noteChampionInterest } from "@/lib/meta/crawler";
 
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = request.nextUrl;
     const championId = Number(searchParams.get("championId"));
-    const championKey = searchParams.get("championKey") ?? "";
-    const metaBand = searchParams.get("metaBand");
-    const metaTier = searchParams.get("metaTier");
-    const metaDivision = searchParams.get("metaDivision");
     if (!Number.isFinite(championId) || championId <= 0) {
       return NextResponse.json({ error: "championId inválido" }, { status: 400 });
     }
@@ -23,29 +22,32 @@ export async function GET(request: NextRequest) {
     const profile = await getAppProfile();
     const platform = profile?.platform ?? "br1";
     const version = await getDdragonVersion();
-    const items = await getItemCatalog(version);
+    const [items, champions] = await Promise.all([
+      getItemCatalog(version),
+      getChampionStatsCatalog(version),
+    ]);
+    const champion = champions.find((c) => c.id === championId);
+    if (!champion) {
+      return NextResponse.json({ error: "Campeão não encontrado" }, { status: 404 });
+    }
 
-    const { recommendations, candidates, meta } =
-      await resolveRecommendedBuilds({
-        championId,
-        platform,
-        itemCatalog: items,
-        metaBand,
-        metaTier,
-        metaDivision,
-      });
+    const [abilities, abilityIcons] = await Promise.all([
+      fetchMerakiAbilities(champion.key),
+      getChampionAbilityIcons(version, champion.key),
+    ]);
 
-    const [abilities, abilityIcons] = championKey
-      ? await Promise.all([
-          fetchMerakiAbilities(championKey),
-          getChampionAbilityIcons(version, championKey),
-        ])
-      : [null, {}];
+    noteChampionInterest(championId);
+    const result = await resolveRecommendedBuilds({
+      championId,
+      champion,
+      abilities,
+      platform,
+      itemCatalog: items,
+      currentPatch: patchOf(version),
+    });
 
     return NextResponse.json({
-      recommendations,
-      candidates,
-      meta,
+      ...result,
       abilities,
       abilityIcons,
     });

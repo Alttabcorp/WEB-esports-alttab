@@ -8,6 +8,8 @@ export type SkillDamageEffect = {
   ratioAp: number;
   ratioHp: number;
   ratioBonusAd: number;
+  /** Escala com HP bônus, armadura ou RM — usado só no perfil, não no dano. */
+  defenseScaling?: boolean;
   damageType: "physical" | "magic" | "true" | "unknown";
 };
 
@@ -19,10 +21,22 @@ export type ChampionSkill = {
   effects: SkillDamageEffect[];
 };
 
+export type ChampionProfileRaw = {
+  adaptiveType: "PHYSICAL_DAMAGE" | "MAGIC_DAMAGE" | null;
+  attackType: "MELEE" | "RANGED" | null;
+  /** MANA, ENERGY, FRENZY, NONE… */
+  resource: string | null;
+  /** Ex.: JUGGERNAUT, DIVER, MARKSMAN, BURST, ENCHANTER. */
+  roles: string[];
+  /** 0–100: 0 = depende de ataque básico, 100 = de habilidades. */
+  abilityReliance: number | null;
+};
+
 export type ChampionAbilities = {
   key: string;
   championId: number;
   skills: ChampionSkill[];
+  profile: ChampionProfileRaw;
 };
 
 type MerakiModifier = {
@@ -75,6 +89,17 @@ function parseUnitRatio(unit: string): {
   return { ratioAd: 0, ratioAp: 0, ratioHp: 0, ratioBonusAd: 0, isPercent };
 }
 
+function isDefenseUnit(unit: string): boolean {
+  const u = unit.trim().toLowerCase();
+  if (!u.includes("%") || u.includes("target")) return false;
+  return (
+    u.includes("bonus health") ||
+    u.includes("bonus hp") ||
+    u.includes("armor") ||
+    u.includes("magic resist")
+  );
+}
+
 function inferDamageType(
   attribute: string,
   description: string,
@@ -100,6 +125,7 @@ function parseLeveling(
   let ratioAp = 0;
   let ratioHp = 0;
   let ratioBonusAd = 0;
+  let defenseScaling = false;
 
   for (const mod of mods) {
     const values = (mod.values ?? []).map(Number).filter((n) => Number.isFinite(n));
@@ -107,7 +133,9 @@ function parseLeveling(
     const unit = (mod.units ?? [])[0] ?? "";
     const parsed = parseUnitRatio(unit);
 
-    if (
+    if (isDefenseUnit(unit)) {
+      defenseScaling = true;
+    } else if (
       parsed.ratioAd ||
       parsed.ratioAp ||
       parsed.ratioHp ||
@@ -149,7 +177,8 @@ function parseLeveling(
     ratioAd > 0 ||
     ratioAp > 0 ||
     ratioHp > 0 ||
-    ratioBonusAd > 0;
+    ratioBonusAd > 0 ||
+    defenseScaling;
   if (!hasDamage) return null;
 
   if (baseByRank.length === 0) {
@@ -163,6 +192,7 @@ function parseLeveling(
     ratioAp,
     ratioHp,
     ratioBonusAd,
+    ...(defenseScaling ? { defenseScaling } : {}),
     damageType: inferDamageType(attribute, description),
   };
 }
@@ -195,11 +225,36 @@ function parseAbility(
   };
 }
 
-export function parseMerakiChampion(raw: {
+type MerakiChampionRaw = {
   id?: number;
   key?: string;
   abilities?: Record<string, MerakiAbility[]>;
-}): ChampionAbilities | null {
+  adaptiveType?: string | null;
+  attackType?: string | null;
+  resource?: string | null;
+  roles?: string[] | null;
+  attributeRatings?: { abilityReliance?: number | null } | null;
+};
+
+function parseProfile(raw: MerakiChampionRaw): ChampionProfileRaw {
+  const adaptive = raw.adaptiveType?.toUpperCase();
+  const attack = raw.attackType?.toUpperCase();
+  const reliance = Number(raw.attributeRatings?.abilityReliance);
+  return {
+    adaptiveType:
+      adaptive === "PHYSICAL_DAMAGE" || adaptive === "MAGIC_DAMAGE"
+        ? adaptive
+        : null,
+    attackType: attack === "MELEE" || attack === "RANGED" ? attack : null,
+    resource: raw.resource ? raw.resource.toUpperCase() : null,
+    roles: (raw.roles ?? []).map((r) => String(r).toUpperCase()),
+    abilityReliance: Number.isFinite(reliance) ? reliance : null,
+  };
+}
+
+export function parseMerakiChampion(
+  raw: MerakiChampionRaw,
+): ChampionAbilities | null {
   const key = raw.key;
   const championId = Number(raw.id);
   if (!key || !Number.isFinite(championId)) return null;
@@ -209,7 +264,7 @@ export function parseMerakiChampion(raw: {
     const skill = parseAbility(slot, abilities[slot]);
     if (skill) skills.push(skill);
   }
-  return { key, championId, skills };
+  return { key, championId, skills, profile: parseProfile(raw) };
 }
 
 export async function fetchMerakiAbilities(
@@ -223,12 +278,7 @@ export async function fetchMerakiAbilities(
       { next: { revalidate: 3600 } },
     );
     if (!res.ok) return null;
-    const json = (await res.json()) as {
-      id?: number;
-      key?: string;
-      abilities?: Record<string, MerakiAbility[]>;
-    };
-    return parseMerakiChampion(json);
+    return parseMerakiChampion((await res.json()) as MerakiChampionRaw);
   } catch {
     return null;
   }

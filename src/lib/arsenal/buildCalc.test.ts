@@ -42,6 +42,8 @@ function item(
     from: [],
     stats: { ...emptyFlatItemStats(), ...partial },
     description: "",
+    rank: "legendary",
+    uniquePassives: [],
   };
 }
 

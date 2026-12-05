@@ -47,7 +47,7 @@ export function BuildsTabs({ arsenal, calculator, buildCount }: Props) {
           </h1>
           <p className="mt-1.5 max-w-xl text-sm text-[var(--muted)]">
             {tab === "calc"
-              ? "Estimativa de atributos, AA e skills (refs/meta + Meraki). Não alimenta o Coach."
+              ? "Estimativa de atributos, AA e skills (seu histórico + comunidade + Meraki). Não alimenta o Coach."
               : (
                 <>
                   Builds salvas para o{" "}

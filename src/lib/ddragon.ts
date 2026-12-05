@@ -205,6 +205,8 @@ export type ChampionStatsEntry = ChampionCatalogEntry & {
   stats: ChampionBaseStats;
   /** Tags DDragon: Fighter, Mage, Marksman, Assassin, Tank, Support. */
   tags: string[];
+  /** Notas 0–10 do DDragon — prior de dano físico vs mágico. */
+  info?: { attack: number; magic: number };
 };
 
 /**
@@ -254,6 +256,8 @@ export type FlatItemStats = {
   lifeSteal: number;
   omnivamp: number;
   abilityHaste: number;
+  /** Fração 0–1. */
+  tenacity: number;
 };
 
 export function emptyFlatItemStats(): FlatItemStats {
@@ -276,6 +280,7 @@ export function emptyFlatItemStats(): FlatItemStats {
     lifeSteal: 0,
     omnivamp: 0,
     abilityHaste: 0,
+    tenacity: 0,
   };
 }
 
@@ -332,6 +337,19 @@ export function sumFlatItemStats(list: FlatItemStats[]): FlatItemStats {
     out.lifeSteal += s.lifeSteal;
     out.omnivamp += s.omnivamp;
     out.abilityHaste += s.abilityHaste;
+    out.tenacity += s.tenacity;
+  }
+  return out;
+}
+
+/** Completa stats ausentes no DDragon (AH, letalidade, pen…) sem sobrescrever os presentes. */
+export function fillMissingItemStats(
+  primary: FlatItemStats,
+  fallback: FlatItemStats,
+): FlatItemStats {
+  const out = { ...primary };
+  for (const k of Object.keys(out) as (keyof FlatItemStats)[]) {
+    if (!out[k] && fallback[k]) out[k] = fallback[k];
   }
   return out;
 }
@@ -372,6 +390,7 @@ export async function getChampionStatsCatalog(
         name: string;
         stats: ChampionBaseStats;
         tags?: string[];
+        info?: { attack?: number; magic?: number };
       }
     >;
   };
@@ -382,6 +401,10 @@ export async function getChampionStatsCatalog(
       name: champ.name,
       stats: champ.stats,
       tags: champ.tags ?? [],
+      info: {
+        attack: Number(champ.info?.attack ?? 0),
+        magic: Number(champ.info?.magic ?? 0),
+      },
     }))
     .sort((a, b) => a.name.localeCompare(b.name));
 }
@@ -428,7 +451,31 @@ export type ItemCatalogEntry = {
   stats: FlatItemStats;
   /** Texto curto do item (HTML DDragon stripado). */
   description: string;
+  /** Item final, bota, componente ou outro (Meraki rank; fallback heurístico). */
+  rank: ItemRank;
+  /** Passivas únicas: dois itens com o mesmo nome não acumulam. */
+  uniquePassives: string[];
 };
+
+export type ItemRank = "legendary" | "boots" | "component" | "other";
+
+function resolveItemRank(input: {
+  merakiRank: string[] | null;
+  tags: string[];
+  into: number[];
+  gold: number;
+}): ItemRank {
+  const r = input.merakiRank;
+  if (r?.includes("BOOTS")) return "boots";
+  if (r?.includes("LEGENDARY")) return "legendary";
+  if (r?.some((x) => x === "EPIC" || x === "BASIC")) return "component";
+  if (input.tags.includes("Boots")) {
+    return input.into.length === 0 && input.gold >= 900 ? "boots" : "component";
+  }
+  if (input.into.length === 0 && input.gold >= 2200) return "legendary";
+  if (input.into.length > 0) return "component";
+  return "other";
+}
 
 /**
  * Itens compráveis (não consumíveis baratos / trinkets).
@@ -455,16 +502,27 @@ export async function getItemCatalog(
         stats?: Record<string, number>;
         description?: string;
         plaintext?: string;
+        inStore?: boolean;
+        hideFromAll?: boolean;
+        requiredChampion?: string;
+        requiredAlly?: string;
       }
     >;
   };
+
+  const { fetchMerakiItems } = await import("@/lib/arsenal/merakiItems");
+  const meraki = await fetchMerakiItems();
 
   const IGNORE_TAGS = new Set(["Consumable", "Trinket", "Jungle", "Lane"]);
   const out: ItemCatalogEntry[] = [];
   for (const [idStr, item] of Object.entries(json.data)) {
     const id = Number(idStr);
     if (!Number.isFinite(id) || id <= 0) continue;
+    // IDs ≥ 10000 são variantes de Arena/Swarm (ex.: 323003 = Archangel's de Arena).
+    if (id >= 10000) continue;
     if (item.gold?.purchasable === false) continue;
+    if (item.inStore === false || item.hideFromAll) continue;
+    if (item.requiredChampion || item.requiredAlly) continue;
     const gold = item.gold?.total ?? 0;
     if (gold < 400) continue;
     const tags = item.tags ?? [];
@@ -478,15 +536,26 @@ export async function getItemCatalog(
       .replace(/&nbsp;/g, " ")
       .replace(/&amp;/g, "&")
       .trim();
+    const into = (item.into ?? []).map(Number).filter((n) => n > 0);
+    const m = meraki.get(id) ?? null;
+    if (m?.removed) continue;
+    const ddStats = parseItemDragonStats(item.stats);
     out.push({
       id,
       name: item.name,
       tags,
       gold,
-      into: (item.into ?? []).map(Number).filter((n) => n > 0),
+      into,
       from: (item.from ?? []).map(Number).filter((n) => n > 0),
-      stats: parseItemDragonStats(item.stats),
+      stats: m ? fillMissingItemStats(ddStats, m.stats) : ddStats,
       description,
+      rank: resolveItemRank({
+        merakiRank: m?.rank ?? null,
+        tags,
+        into,
+        gold,
+      }),
+      uniquePassives: m?.uniquePassives ?? [],
     });
   }
   return out.sort((a, b) => a.name.localeCompare(b.name));
@@ -582,6 +651,9 @@ export function formatItemStatLines(stats: FlatItemStats): string[] {
     lines.push(`+${Math.round(stats.omnivamp * 100)}% Omnivamp`);
   }
   push("Ability Haste", stats.abilityHaste);
+  if (stats.tenacity) {
+    lines.push(`+${Math.round(stats.tenacity * 100)}% Tenacity`);
+  }
   return lines;
 }
 
