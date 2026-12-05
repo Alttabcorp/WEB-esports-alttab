@@ -1055,6 +1055,29 @@ export async function saveMatchTimeline(
   });
 }
 
+/** Partida ranked sua mais recente sem timeline, nos campeões pedidos. */
+export async function findOwnMatchMissingTimeline(
+  playerId: string,
+  championIds: number[],
+  excludeMatchIds: string[] = [],
+): Promise<string | null> {
+  if (championIds.length === 0) return null;
+  const row = await db.playerMatch.findFirst({
+    where: {
+      playerId,
+      championId: { in: championIds },
+      match: {
+        queueId: { in: [420, 440] },
+        timeline: { equals: Prisma.DbNull },
+        ...(excludeMatchIds.length ? { matchId: { notIn: excludeMatchIds } } : {}),
+      },
+    },
+    select: { match: { select: { matchId: true } } },
+    orderBy: { match: { gameCreation: "desc" } },
+  });
+  return row?.match.matchId ?? null;
+}
+
 /**
  * Até `limit` derrotas Solo/Duo recentes sem timeline (lazy fill).
  */

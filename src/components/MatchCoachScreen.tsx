@@ -28,6 +28,7 @@ import {
 } from "@/lib/live/defenseValue";
 import { guessLanerFromTags } from "@/lib/live/guessLanerTags";
 import { adaptBuildOrder } from "@/lib/live/itemAdapt";
+import { historyBuild, type ItemGame } from "@/lib/live/itemPath";
 import {
   buildGoldGlance,
   buildInGameDecision,
@@ -246,6 +247,11 @@ export function MatchCoachScreen({
   const [advice, setAdvice] = useState<SessionAdvice | null>(null);
   const [idleAdvice, setIdleAdvice] = useState<SessionAdvice | null>(null);
   const [adapt, setAdapt] = useState<AdaptTips | null>(null);
+  const [itemHistory, setItemHistory] = useState<{
+    championId: number;
+    games: ItemGame[];
+    timed: number;
+  } | null>(null);
   const [savedBuilds, setSavedBuilds] = useState<SavedChampionBuildView[]>([]);
   const [uiPhase, setUiPhase] = useState<UiPhase>("idle");
   const [postGamePollExhausted, setPostGamePollExhausted] = useState(false);
@@ -777,21 +783,66 @@ export function MatchCoachScreen({
     return { ...evaluation, buys };
   }, [me, defenseMix, itemCatalog, ownedIds]);
 
+  useEffect(() => {
+    if (uiPhase !== "inGame" || !myChampionId) return;
+    if (itemHistory?.championId === myChampionId) return;
+    let cancelled = false;
+    fetch(`/api/live/item-history?championId=${myChampionId}`)
+      .then((res) => res.json())
+      .then((data: { games?: ItemGame[]; timed?: number }) => {
+        if (cancelled || !Array.isArray(data.games)) return;
+        setItemHistory({
+          championId: myChampionId,
+          games: data.games,
+          timed: data.timed ?? 0,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [uiPhase, myChampionId, itemHistory?.championId]);
+
   const dynamicBuild = useMemo(() => {
+    const history =
+      itemHistory && itemHistory.championId === myChampionId ? itemHistory : null;
+    const historyAll = history ? historyBuild(history.games, ownedIds) : null;
+    const historyVs =
+      history && enemyLanerId
+        ? historyBuild(
+            history.games.filter((g) => g.enemyLanerId === enemyLanerId),
+            ownedIds,
+          )
+        : null;
     const pick = resolveDynamicBuild({
       ownedIds,
       enemyLanerId,
       enemyLanerLabel,
-      personal: toBuildCandidate(
-        tips?.topBuild ?? null,
-        "personal",
-        "Ordem pessoal",
-      ),
-      vsLaner: toBuildCandidate(
-        adapt?.vsLanerBuild ?? tips?.vsLanerBuild ?? null,
-        "vs-laner",
-        `Vs ${enemyLanerLabel}`,
-      ),
+      personal: historyAll
+        ? {
+            items: historyAll.items,
+            games: historyAll.games,
+            wins: historyAll.wins,
+            source: "personal",
+            label: "Seu caminho de itens",
+          }
+        : toBuildCandidate(tips?.topBuild ?? null, "personal", "Ordem pessoal"),
+      // Com histórico carregado, "vs laner" só com 3+ partidas contra ele.
+      vsLaner: historyVs
+        ? {
+            items: historyVs.items,
+            games: historyVs.games,
+            wins: historyVs.wins,
+            source: "vs-laner",
+            label: `Vs ${enemyLanerLabel}`,
+          }
+        : history
+          ? null
+          : toBuildCandidate(
+              adapt?.vsLanerBuild ?? tips?.vsLanerBuild ?? null,
+              "vs-laner",
+              `Vs ${enemyLanerLabel}`,
+            ),
       vsComp: toBuildCandidate(
         adapt?.vsCompBuild ?? tips?.vsCompBuild ?? null,
         "vs-comp",
@@ -811,6 +862,20 @@ export function MatchCoachScreen({
         .filter((c): c is NonNullable<typeof c> => c != null),
     });
     if (!pick) return null;
+
+    const historyNext =
+      pick.source === "personal"
+        ? historyAll?.next
+        : pick.source === "vs-laner"
+          ? historyVs?.next
+          : null;
+    if (historyNext && history && pick.nextItemId === historyNext.itemId) {
+      const name = itemById.get(historyNext.itemId)?.name ?? "este item";
+      pick.reason =
+        historyNext.basis === "history"
+          ? `você fecha ${name} depois destes itens em ${historyNext.support} de ${historyNext.pool} partidas`
+          : `ordem típica das suas ${historyNext.pool} partidas (${history.timed} com ordem real de compra)`;
+    }
 
     const preferPromoteTag = ehpBalance?.promoteTag ?? null;
     const canAdapt =
@@ -855,6 +920,9 @@ export function MatchCoachScreen({
     enemyLoadouts,
     ehpBalance?.promoteTag,
     champName,
+    itemHistory,
+    myChampionId,
+    itemById,
   ]);
 
   const nextItem = useMemo(() => {

@@ -1,6 +1,7 @@
 import { getRedis } from "@/lib/cache/redis";
 import { db } from "@/lib/db";
-import { getAppProfile } from "@/lib/db/persist";
+import { findOwnMatchMissingTimeline, getAppProfile } from "@/lib/db/persist";
+import { ensureMatchTimeline } from "@/lib/live/matchTimeline";
 import {
   getDdragonVersion,
   getItemCatalog,
@@ -69,11 +70,14 @@ type CrawlerState = {
   matches: Record<Lane, { matchId: string; band: CommunityBand }[]>;
   explored: Set<string>;
   tickCount: number;
+  timelineIdleUntil: number;
+  timelineFailed: Set<string>;
   stats: {
     startedAt: number;
     requests: number;
     matchesIngested: number;
     localMatchesIngested: number;
+    timelinesFetched: number;
     lastTickAt: number | null;
     lastError: string | null;
     paused: string | null;
@@ -98,11 +102,14 @@ function state(): CrawlerState {
       matches: { priority: [], ladder: [] },
       explored: new Set(),
       tickCount: 0,
+      timelineIdleUntil: 0,
+      timelineFailed: new Set(),
       stats: {
         startedAt: Date.now(),
         requests: 0,
         matchesIngested: 0,
         localMatchesIngested: 0,
+        timelinesFetched: 0,
         lastTickAt: null,
         lastError: null,
         paused: null,
@@ -379,6 +386,31 @@ async function fetchNextMatch(
   }
 }
 
+/** Sem timeline faltando: não consulta o banco de novo por um tempo. */
+const TIMELINE_IDLE_MS = 30 * 60_000;
+
+async function backfillOwnTimeline(s: CrawlerState, ctx: Context): Promise<boolean> {
+  if (Date.now() < s.timelineIdleUntil) return false;
+  const champions = [...new Set([...priorityChampions(s), ...ctx.arsenalChampions])];
+  const matchId = await findOwnMatchMissingTimeline(ctx.playerId, champions, [
+    ...s.timelineFailed,
+  ]);
+  if (!matchId) {
+    s.timelineIdleUntil = Date.now() + TIMELINE_IDLE_MS;
+    return false;
+  }
+  s.stats.requests += 1;
+  const timeline = await ensureMatchTimeline(ctx.platform, matchId);
+  if (!timeline) {
+    // 404/expirada: pula esta partida nas próximas rodadas.
+    s.timelineFailed.add(matchId);
+    return true;
+  }
+  s.stats.timelinesFetched += 1;
+  await getRedis().del(`itemorder:v1:${matchId}:${ctx.userPuuid}`);
+  return true;
+}
+
 async function tick(s: CrawlerState): Promise<number> {
   s.stats.lastTickAt = Date.now();
   const ctx = await loadContext(s);
@@ -396,6 +428,10 @@ async function tick(s: CrawlerState): Promise<number> {
   s.stats.paused = null;
 
   s.tickCount += 1;
+  // Suas timelines vêm antes da comunidade: são a ordem real de compra do Coach.
+  if (s.tickCount % 3 === 0 && (await backfillOwnTimeline(s, ctx))) {
+    return TICK_MS;
+  }
   // Metade das rodadas para mains dos seus campeões, metade para o ladder
   // (que alterna seu elo e alto elo) — uma fila não pode afogar a outra.
   const wantPriority = s.tickCount % 2 === 0;
