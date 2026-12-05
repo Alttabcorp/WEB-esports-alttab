@@ -1,7 +1,7 @@
 "use client";
 
 import Image from "next/image";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   championAbilityIconUrl,
   formatItemStatLines,
@@ -10,70 +10,110 @@ import {
   type ChampionStatsEntry,
   type ItemCatalogEntry,
 } from "@/lib/ddragon";
-import { calculateBuild } from "@/lib/arsenal/buildCalc";
+import { calculateBuild, type BuildCalcResult } from "@/lib/arsenal/buildCalc";
 import { calculateSkillDamage } from "@/lib/arsenal/skillDamage";
 import type { ChampionAbilities } from "@/lib/arsenal/merakiAbilities";
 import type {
-  BuildArchetype,
-  MetaCacheInfo,
+  CommunityPack,
   RecommendedBuild,
 } from "@/lib/arsenal/recommendBuild";
+import type { CommunityItemsSummary } from "@/lib/meta/community";
+import { bandLabel } from "@/lib/meta/bandLabel";
+import {
+  GEN_ARCHETYPE_LABEL,
+  type ChampionBuildProfile,
+  type GenArchetype,
+  type GeneratedBuild,
+} from "@/lib/arsenal/generateBuild";
+import type { PersonalItemsSummary } from "@/lib/arsenal/personalItems";
 import {
   buildItemSetJson,
   itemSetFileName,
   itemSetInstallPath,
 } from "@/lib/arsenal/itemSetExport";
-import type { MetaBand, MetaChampionResult } from "@/lib/meta/types";
-import type { RankedDivision, RankedTier } from "@/lib/riot/types";
 import { ChampionIcon } from "./ChampionIcon";
+import { ChampionPicker } from "./ChampionPicker";
+import { MatchupCommunity } from "./MatchupCommunity";
 import { Button } from "@/components/ui";
 
-const ARCHETYPES: { id: BuildArchetype; label: string }[] = [
-  { id: "general", label: "Geral" },
-  { id: "damage", label: "Dano" },
-  { id: "bruiser", label: "Bruiser" },
-  { id: "tank", label: "Tank" },
-];
+const GEN_ARCHETYPES: GenArchetype[] = ["damage", "bruiser", "tank"];
+
+const GEN_ARCHETYPE_HINT: Record<GenArchetype, string> = {
+  damage: "Máximo de dano, quase sem defesa",
+  bruiser: "Dano com HP e resistências",
+  tank: "Resistência máxima, pouco dano",
+};
 
 const SOURCE_LABEL: Record<RecommendedBuild["source"], string> = {
   personal: "Histórico",
   saved: "Arsenal",
   reference: "Ref",
-  meta: "Meta",
-  empty: "—",
+  community: "Comunidade",
+  generated: "Gerada",
 };
 
-const META_TIERS: { id: RankedTier; label: string }[] = [
-  { id: "IRON", label: "Ferro" },
-  { id: "BRONZE", label: "Bronze" },
-  { id: "SILVER", label: "Prata" },
-  { id: "GOLD", label: "Ouro" },
-  { id: "PLATINUM", label: "Platina" },
-  { id: "EMERALD", label: "Esmeralda" },
-  { id: "DIAMOND", label: "Diamante" },
-  { id: "MASTER", label: "Mestre" },
-  { id: "GRANDMASTER", label: "GM" },
-  { id: "CHALLENGER", label: "Challenger" },
+type SelectedBuild = { id: string; label: string; items: number[] };
+
+function fmtDelta(n: number, digits = 0): string {
+  const rounded = Number(n.toFixed(digits));
+  if (!rounded) return "";
+  return `${rounded > 0 ? "+" : ""}${fmt(rounded, digits)}`;
+}
+
+type ShopKind = "all" | "legendary" | "boots" | "component";
+
+const SHOP_KINDS: { id: ShopKind; label: string }[] = [
+  { id: "legendary", label: "Lendários" },
+  { id: "boots", label: "Botas" },
+  { id: "component", label: "Componentes" },
+  { id: "all", label: "Todos" },
 ];
 
-const META_DIVISIONS: RankedDivision[] = ["IV", "III", "II", "I"];
+const SHOP_RANK_ORDER: Record<ItemCatalogEntry["rank"], number> = {
+  legendary: 0,
+  boots: 1,
+  component: 2,
+  other: 3,
+};
 
-const APEX_TIERS = new Set<RankedTier>([
-  "MASTER",
-  "GRANDMASTER",
-  "CHALLENGER",
-]);
+const SHOP_STATS: {
+  id: string;
+  label: string;
+  has: (s: ItemCatalogEntry["stats"]) => boolean;
+}[] = [
+  { id: "ad", label: "AD", has: (s) => s.ad > 0 },
+  { id: "ap", label: "AP", has: (s) => s.ap > 0 },
+  { id: "hp", label: "Vida", has: (s) => s.hp > 0 },
+  { id: "armor", label: "Armadura", has: (s) => s.armor > 0 },
+  { id: "mr", label: "RM", has: (s) => s.mr > 0 },
+  { id: "as", label: "Vel. ataque", has: (s) => s.attackSpeed > 0 },
+  { id: "crit", label: "Crítico", has: (s) => s.crit > 0 },
+  { id: "ah", label: "Aceleração", has: (s) => s.abilityHaste > 0 },
+  {
+    id: "pen",
+    label: "Penetração",
+    has: (s) =>
+      s.lethality > 0 ||
+      s.armorPenPercent > 0 ||
+      s.magicPenFlat > 0 ||
+      s.magicPenPercent > 0,
+  },
+];
+
+/** Diferença de pick rate que vale apontar entre você e a comunidade. */
+const GAP_HIGH = 0.3;
+const GAP_LOW = 0.1;
+const MIN_PERSONAL_FOR_GAP = 10;
 
 type Props = {
   champions: ChampionStatsEntry[];
   items: ItemCatalogEntry[];
   ddragonVersion: string;
   idToKey: Record<number, string>;
-  /** Plataforma Riot do perfil (ex.: br1) — necessária para buscar meta. */
-  platform?: string;
-  /** Elo solo atual do perfil — default do filtro PEER. */
-  defaultTier?: RankedTier | null;
-  defaultDivision?: RankedDivision | null;
+  /** Campeão mais jogado do perfil — abre a calculadora nele. */
+  defaultChampionId?: number | null;
+  /** Seus mais jogados — topo do seletor de campeão. */
+  pinnedChampionIds?: number[];
 };
 
 function fmt(n: number, digits = 0): string {
@@ -90,39 +130,35 @@ function slotsFromItems(items: number[]): (number | null)[] {
   return next.slice(0, 6);
 }
 
-function metaResultToCandidates(meta: MetaChampionResult): RecommendedBuild[] {
-  const out: RecommendedBuild[] = [];
-  for (const b of meta.builds ?? []) {
-    if (!b.items?.length) continue;
-    const fp = b.fingerprint || b.items.join("-");
-    out.push({
-      id: `meta:${fp}:general`,
-      archetype: "general",
-      items: b.items.slice(0, 6),
-      source: "meta",
-      label: `Meta ${meta.band}${
-        meta.band === "PEER" && meta.tier
-          ? ` ${meta.tier}${meta.division && meta.division !== "-" ? ` ${meta.division}` : ""}`
-          : " HIGH"
-      } · ${b.games}j`,
-      games: b.games,
-      wr: b.wr,
-      score: 0,
-    });
+type ItemGap = { itemId: number; them: number; you: number };
+
+/** Itens com pick rate muito diferente entre você e a comunidade. */
+function itemGaps(
+  community: CommunityItemsSummary | null,
+  personal: PersonalItemsSummary | null,
+  personalRate: Map<number, number>,
+): { theyBuild: ItemGap[]; youBuild: ItemGap[] } {
+  const out = { theyBuild: [] as ItemGap[], youBuild: [] as ItemGap[] };
+  if (
+    !community?.items.length ||
+    !personal ||
+    personal.formedGames < MIN_PERSONAL_FOR_GAP
+  ) {
+    return out;
   }
-  for (const m of meta.monos ?? []) {
-    if (!m.topBuild?.items?.length) continue;
-    const fp = m.topBuild.fingerprint || m.topBuild.items.join("-");
-    out.push({
-      id: `meta-mono:${fp}:general`,
-      archetype: "general",
-      items: m.topBuild.items.slice(0, 6),
-      source: "meta",
-      label: `Mono meta · ${m.label}`,
-      games: m.topBuild.games,
-      wr: m.topBuild.wr,
-      score: 0,
-    });
+  const theirs = new Map(community.items.map((s) => [s.itemId, s.pickRate]));
+  const pct = (n: number) => Math.round(n * 100);
+  for (const s of community.items) {
+    const mine = personalRate.get(s.itemId) ?? 0;
+    if (s.pickRate >= GAP_HIGH && mine < GAP_LOW) {
+      out.theyBuild.push({ itemId: s.itemId, them: pct(s.pickRate), you: pct(mine) });
+    }
+  }
+  for (const s of personal.items) {
+    const them = theirs.get(s.itemId) ?? 0;
+    if (s.pickRate >= GAP_HIGH && them < GAP_LOW) {
+      out.youBuild.push({ itemId: s.itemId, them: pct(them), you: pct(s.pickRate) });
+    }
   }
   return out;
 }
@@ -132,16 +168,20 @@ export function BuildCalculatorPanel({
   items,
   ddragonVersion,
   idToKey,
-  platform = "br1",
-  defaultTier = null,
-  defaultDivision = null,
+  defaultChampionId = null,
+  pinnedChampionIds = [],
 }: Props) {
   const [championId, setChampionId] = useState<number>(
-    champions.find((c) => c.key === "Yorick")?.id ?? champions[0]?.id ?? 0,
+    (defaultChampionId != null &&
+    champions.some((c) => c.id === defaultChampionId)
+      ? defaultChampionId
+      : null) ??
+      champions[0]?.id ??
+      0,
   );
   const [level, setLevel] = useState(13);
-  const [filter, setFilter] = useState<BuildArchetype | "all">("all");
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selected, setSelected] = useState<SelectedBuild | null>(null);
+  const [baseline, setBaseline] = useState<SelectedBuild | null>(null);
   const [slots, setSlots] = useState<(number | null)[]>([
     null,
     null,
@@ -151,40 +191,29 @@ export function BuildCalculatorPanel({
     null,
   ]);
   const [itemQuery, setItemQuery] = useState("");
+  const [shopKind, setShopKind] = useState<ShopKind>("legendary");
+  const [shopStat, setShopStat] = useState<string | null>(null);
+  const [shopMsg, setShopMsg] = useState<string | null>(null);
   const [activeSlot, setActiveSlot] = useState<number | null>(null);
   const [dummyArmor, setDummyArmor] = useState(100);
   const [dummyMr, setDummyMr] = useState(60);
   const [ranks, setRanks] = useState({ Q: 5, W: 5, E: 5, R: 3 });
-  const [recs, setRecs] = useState<Record<
-    BuildArchetype,
-    RecommendedBuild
+  const [generated, setGenerated] = useState<Record<
+    GenArchetype,
+    GeneratedBuild
   > | null>(null);
+  const [profile, setProfile] = useState<ChampionBuildProfile | null>(null);
+  const [personal, setPersonal] = useState<PersonalItemsSummary | null>(null);
   const [candidates, setCandidates] = useState<RecommendedBuild[]>([]);
-  const [metaInfo, setMetaInfo] = useState<MetaCacheInfo | null>(null);
+  const [community, setCommunity] = useState<CommunityPack | null>(null);
+  const [communityBand, setCommunityBand] = useState<"peer" | "high">("peer");
+  const [matchupEnemyId, setMatchupEnemyId] = useState<number | null>(null);
   const [abilities, setAbilities] = useState<ChampionAbilities | null>(null);
   const [abilityIcons, setAbilityIcons] = useState<ChampionAbilityIcons>({});
   const [hoverItemId, setHoverItemId] = useState<number | null>(null);
   const [loadingRec, setLoadingRec] = useState(false);
-  const [fetchingMeta, setFetchingMeta] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [metaMsg, setMetaMsg] = useState<string | null>(null);
   const [copyMsg, setCopyMsg] = useState<string | null>(null);
-
-  const initialPeer =
-    defaultTier && !APEX_TIERS.has(defaultTier) ? "PEER" : "HIGH";
-  const [metaBand, setMetaBand] = useState<MetaBand>(
-    initialPeer as MetaBand,
-  );
-  const [metaTier, setMetaTier] = useState<RankedTier>(
-    defaultTier && META_TIERS.some((t) => t.id === defaultTier)
-      ? defaultTier
-      : "EMERALD",
-  );
-  const [metaDivision, setMetaDivision] = useState<RankedDivision>(
-    defaultDivision && META_DIVISIONS.includes(defaultDivision)
-      ? defaultDivision
-      : "II",
-  );
 
   const champ = champions.find((c) => c.id === championId) ?? null;
   const keyToId = useMemo(() => {
@@ -197,51 +226,56 @@ export function BuildCalculatorPanel({
     [items],
   );
 
-  const applyBuild = useCallback((build: RecommendedBuild) => {
-    setSelectedId(build.id);
+  const applyBuild = useCallback((build: SelectedBuild) => {
+    setSelected(build);
     setSlots(slotsFromItems(build.items));
     setActiveSlot(null);
     setItemQuery("");
   }, []);
 
+  const requestSeq = useRef(0);
+
   const loadRecommend = useCallback(
     async (id: number, key: string) => {
+      const seq = ++requestSeq.current;
+      const stale = () => seq !== requestSeq.current;
       setLoadingRec(true);
       setLoadError(null);
-      setSelectedId(null);
+      setSelected(null);
+      setBaseline(null);
       setSlots([null, null, null, null, null, null]);
       try {
-        const params = new URLSearchParams({
-          championId: String(id),
-          championKey: key,
-          metaBand,
-        });
-        if (metaBand === "PEER") {
-          params.set("metaTier", metaTier);
-          params.set("metaDivision", metaDivision);
-        }
+        const params = new URLSearchParams({ championId: String(id) });
         const res = await fetch(`/api/arsenal/recommend?${params}`);
         const data = (await res.json()) as {
-          recommendations?: Record<BuildArchetype, RecommendedBuild>;
           candidates?: RecommendedBuild[];
-          meta?: MetaCacheInfo;
+          community?: CommunityPack;
+          personal?: PersonalItemsSummary | null;
+          profile?: ChampionBuildProfile;
+          generated?: Record<GenArchetype, GeneratedBuild>;
           abilities?: ChampionAbilities | null;
           abilityIcons?: ChampionAbilityIcons;
           error?: string;
         };
+        // Troca rápida de campeão: resposta antiga não pode sobrescrever a nova.
+        if (stale()) return;
         if (!res.ok) {
-          setRecs(null);
+          setGenerated(null);
+          setProfile(null);
+          setPersonal(null);
           setCandidates([]);
-          setMetaInfo(null);
+          setCommunity(null);
           setAbilities(null);
           setAbilityIcons({});
           setLoadError(data.error ?? "Falha ao carregar builds");
           return;
         }
-        setRecs(data.recommendations ?? null);
+        setGenerated(data.generated ?? null);
+        setProfile(data.profile ?? null);
+        setPersonal(data.personal ?? null);
         const list = data.candidates ?? [];
         setCandidates(list);
-        setMetaInfo(data.meta ?? null);
+        setCommunity(data.community ?? null);
         setAbilities(data.abilities ?? null);
         // Garante QWER mesmo se a API omitir abilityIcons.
         const icons = { ...(data.abilityIcons ?? {}) };
@@ -251,24 +285,21 @@ export function BuildCalculatorPanel({
           }
         }
         setAbilityIcons(icons);
-        // Não auto-aplica — usuário escolhe na lista.
-        if (list.length === 0) {
-          setLoadError(
-            "Nenhuma build encontrada para este champ (histórico/meta/refs/Arsenal).",
-          );
-        }
       } catch {
-        setRecs(null);
+        if (stale()) return;
+        setGenerated(null);
+        setProfile(null);
+        setPersonal(null);
         setCandidates([]);
-        setMetaInfo(null);
+        setCommunity(null);
         setAbilities(null);
         setAbilityIcons({});
         setLoadError("Falha de rede ao carregar builds");
       } finally {
-        setLoadingRec(false);
+        if (!stale()) setLoadingRec(false);
       }
     },
-    [metaBand, metaTier, metaDivision],
+    [],
   );
 
   const hoverItem =
@@ -281,137 +312,160 @@ export function BuildCalculatorPanel({
       ? itemById.get(activeSlotItemId) ?? null
       : null);
 
-  async function generateMeta() {
-    if (!champ || fetchingMeta) return;
-    setFetchingMeta(true);
-    setMetaMsg(null);
-    try {
-      const params = new URLSearchParams({
-        championId: String(champ.id),
-        region: platform,
-        band: metaBand,
-        force: "1",
-      });
-      if (metaBand === "PEER") {
-        params.set("tier", metaTier);
-        params.set("division", APEX_TIERS.has(metaTier) ? "I" : metaDivision);
-      }
-      const res = await fetch(`/api/meta/champion?${params}`);
-      const data = (await res.json()) as {
-        error?: string;
-        meta?: MetaChampionResult;
-      };
-      if (!res.ok) {
-        setMetaMsg(data.error ?? "Falha ao gerar meta");
-        return;
-      }
-      const meta = data.meta;
-      if (!meta) {
-        setMetaMsg("Resposta sem meta.");
-        return;
-      }
-      const fromMeta = metaResultToCandidates(meta);
-      const games = meta.sampleGames ?? 0;
-      if (fromMeta.length === 0) {
-        setMetaMsg(
-          meta.note ||
-            "Amostra vazia neste elo/janela. Troque o filtro (ex.: PEER no seu elo) e gere de novo.",
-        );
-      } else {
-        const eloBit =
-          metaBand === "HIGH"
-            ? "HIGH"
-            : `${metaTier}${APEX_TIERS.has(metaTier) ? "" : ` ${metaDivision}`}`;
-        setMetaMsg(
-          `Meta ${eloBit}: ${fromMeta.length} build(s) · ${games}j · ${meta.samplePlayers} players`,
-        );
-        setCandidates((prev) => {
-          const withoutMeta = prev.filter((c) => c.source !== "meta");
-          return [...fromMeta, ...withoutMeta];
-        });
-        setMetaInfo({
-          present: true,
-          band: meta.band,
-          sampleGames: meta.sampleGames,
-          samplePlayers: meta.samplePlayers,
-          updatedAt: new Date().toISOString(),
-          weak: games < 3,
-        });
-        setLoadError(null);
-      }
-      // Recarrega também histórico/recs com o filtro de meta atual.
-      await loadRecommend(champ.id, champ.key);
-    } catch {
-      setMetaMsg("Falha de rede ao gerar meta (rate limit comum).");
-    } finally {
-      setFetchingMeta(false);
-    }
-  }
-
   useEffect(() => {
     if (!champ) return;
     void loadRecommend(champ.id, champ.key);
   }, [champ?.id, champ?.key, loadRecommend]);
 
-  const needsDivision = metaBand === "PEER" && !APEX_TIERS.has(metaTier);
+  const filledIds = useMemo(
+    () => slots.filter((id): id is number => id != null && id > 0),
+    [slots],
+  );
 
-  const filledIds = slots.filter((id): id is number => id != null && id > 0);
+  const calcFor = useCallback(
+    (itemIds: number[]): BuildCalcResult | null => {
+      if (!champ) return null;
+      return calculateBuild({
+        champBase: champ.stats,
+        level,
+        itemIds,
+        itemCatalog: items,
+        dummyArmor,
+        dummyMr,
+      });
+    },
+    [champ, level, items, dummyArmor, dummyMr],
+  );
 
-  const calc = useMemo(() => {
-    if (!champ) return null;
-    return calculateBuild({
-      champBase: champ.stats,
-      level,
-      itemIds: filledIds,
-      itemCatalog: items,
-      dummyArmor,
-      dummyMr,
-    });
-  }, [champ, level, filledIds, items, dummyArmor, dummyMr]);
+  const skillsFor = useCallback(
+    (c: BuildCalcResult | null) => {
+      if (!c || !abilities) return [];
+      return calculateSkillDamage({
+        abilities,
+        totals: c.totals,
+        baseAd: c.base.ad,
+        ranks,
+        dummyArmor,
+        dummyMr,
+      });
+    },
+    [abilities, ranks, dummyArmor, dummyMr],
+  );
 
-  const skillRows = useMemo(() => {
-    if (!calc || !abilities) return [];
-    return calculateSkillDamage({
-      abilities,
-      totals: calc.totals,
-      baseAd: calc.base.ad,
-      ranks,
-      dummyArmor,
-      dummyMr,
-    });
-  }, [calc, abilities, ranks, dummyArmor, dummyMr]);
+  const calc = useMemo(() => calcFor(filledIds), [calcFor, filledIds]);
+  const skillRows = useMemo(() => skillsFor(calc), [skillsFor, calc]);
+
+  const baseCalc = useMemo(
+    () => (baseline ? calcFor(baseline.items) : null),
+    [baseline, calcFor],
+  );
+  const baseSkillBySlot = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const s of skillsFor(baseCalc)) {
+      if (s.totalMitigated != null) m.set(s.slot, s.totalMitigated);
+    }
+    return m;
+  }, [skillsFor, baseCalc]);
+
+  const goldTotal = filledIds.reduce(
+    (s, id) => s + (itemById.get(id)?.gold ?? 0),
+    0,
+  );
+  const baseGoldTotal = (baseline?.items ?? []).reduce(
+    (s, id) => s + (itemById.get(id)?.gold ?? 0),
+    0,
+  );
 
   const filteredItems = useMemo(() => {
     const q = itemQuery.trim().toLowerCase();
-    if (!q) return items.slice(0, 40);
+    const stat = SHOP_STATS.find((s) => s.id === shopStat) ?? null;
     return items
+      .filter((i) =>
+        shopKind === "all"
+          ? i.rank !== "other"
+          : shopKind === "component"
+            ? i.rank === "component"
+            : i.rank === shopKind,
+      )
+      .filter((i) => !stat || stat.has(i.stats))
       .filter(
         (i) =>
+          !q ||
           i.name.toLowerCase().includes(q) ||
           i.tags.some((t) => t.toLowerCase().includes(q)),
       )
-      .slice(0, 40);
-  }, [items, itemQuery]);
+      .sort(
+        (a, b) =>
+          SHOP_RANK_ORDER[a.rank] - SHOP_RANK_ORDER[b.rank] ||
+          b.gold - a.gold ||
+          a.name.localeCompare(b.name),
+      );
+  }, [items, itemQuery, shopKind, shopStat]);
 
-  const visibleCandidates = useMemo(() => {
-    if (filter === "all") return candidates;
-    const preferred = recs?.[filter];
-    if (!preferred?.items.length) return candidates;
-    const prefFp = preferred.items.join("-");
-    const rest = candidates.filter((c) => c.items.join("-") !== prefFp);
-    // Arquétipo: coloca a pick do filtro no topo, sem inventar builds.
-    return [
-      { ...preferred, id: preferred.id },
-      ...rest,
-    ];
-  }, [candidates, filter, recs]);
+  /** Loja: entra no slot selecionado; sem seleção, no primeiro vazio. */
+  function placeFromShop(itemId: number) {
+    const target =
+      activeSlot ?? slots.findIndex((s) => s == null);
+    if (target == null || target < 0) {
+      setShopMsg("Build cheia — clique num slot para escolher qual trocar.");
+      return;
+    }
+    setShopMsg(null);
+    setSlotItem(target, itemId);
+  }
 
-  const selectedBuild =
-    candidates.find((c) => c.id === selectedId) ??
-    (selectedId && recs
-      ? Object.values(recs).find((r) => r.id === selectedId)
-      : null) ??
+  const otherCandidates = candidates.filter(
+    (c) => c.source !== "personal" && c.source !== "community",
+  );
+  const typicalCandidate = candidates.find((c) => c.source === "personal");
+
+  const communityBands = useMemo(() => {
+    const out: { key: "peer" | "high"; label: string; summary: CommunityItemsSummary }[] = [];
+    if (community?.peer) {
+      out.push({ key: "peer", label: bandLabel(community.peer.band), summary: community.peer });
+    }
+    if (community?.high) {
+      out.push({ key: "high", label: "Alto elo", summary: community.high });
+    }
+    return out;
+  }, [community]);
+  const activeCommunityBand =
+    communityBands.find((b) => b.key === communityBand && b.summary.formedGames > 0)
+      ?.key ??
+    communityBands.find((b) => b.summary.items.length > 0)?.key ??
+    communityBands[0]?.key ??
     null;
+  const communitySummary =
+    communityBands.find((b) => b.key === activeCommunityBand)?.summary ?? null;
+  const communityCandidate = communitySummary
+    ? candidates.find(
+        (c) =>
+          c.source === "community" &&
+          c.items.join("-") === communitySummary.typical.join("-"),
+      ) ?? null
+    : null;
+
+  const personalRate = useMemo(() => {
+    const m = new Map<number, number>();
+    if (!personal || personal.formedGames === 0) return m;
+    for (const s of personal.items) m.set(s.itemId, s.pickRate);
+    return m;
+  }, [personal]);
+
+  const gaps = itemGaps(communitySummary, personal, personalRate);
+  const selectedBuild = selected;
+  const selectedGenerated =
+    selected?.id.startsWith("gen:") && generated
+      ? generated[selected.id.slice(4) as GenArchetype]
+      : null;
+
+  function pinBaseline() {
+    setBaseline({
+      id: `base:${filledIds.join("-")}`,
+      label: selected?.label ?? "Build atual",
+      items: [...filledIds],
+    });
+  }
 
   const nextSpikeId = useMemo(() => {
     const target = selectedBuild?.items ?? [];
@@ -479,138 +533,384 @@ export function BuildCalculatorPanel({
 
   return (
     <section className="space-y-4">
-      <div className="grid gap-4 xl:grid-cols-[minmax(15rem,20rem)_minmax(0,1fr)]">
+      <div className="grid gap-4 lg:grid-cols-[minmax(15rem,19rem)_minmax(0,1fr)] xl:grid-cols-[minmax(14rem,18rem)_minmax(0,1fr)_minmax(16rem,20rem)]">
         {/* Builds + meta */}
         <aside className="space-y-3 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[var(--shadow-sm)]">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <p className="data-label">Builds</p>
-            {loadingRec ? (
-              <span className="text-[11px] text-[var(--muted)]">Carregando…</span>
-            ) : (
-              <span className="text-[11px] text-[var(--muted)]">
-                {visibleCandidates.length} opção
-                {visibleCandidates.length === 1 ? "" : "ões"}
-              </span>
-            )}
-          </div>
+          {loadingRec ? (
+            <p className="text-[11px] text-[var(--muted)]">Carregando builds…</p>
+          ) : null}
+          {loadError ? (
+            <p className="text-xs text-[var(--danger)]">{loadError}</p>
+          ) : null}
 
-          <div className="space-y-2 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-2.5 py-2">
-            <p className="data-label">Filtro de meta</p>
-            <div className="flex flex-wrap gap-1">
-              <button
-                type="button"
-                onClick={() => setMetaBand("PEER")}
-                className={`rounded-[var(--radius)] px-2.5 py-1 text-[11px] font-medium ${
-                  metaBand === "PEER"
-                    ? "bg-[var(--alttab)] text-white"
-                    : "bg-[var(--surface)] text-[var(--muted-strong)]"
-                }`}
-              >
-                Elo específico
-              </button>
-              <button
-                type="button"
-                onClick={() => setMetaBand("HIGH")}
-                className={`rounded-[var(--radius)] px-2.5 py-1 text-[11px] font-medium ${
-                  metaBand === "HIGH"
-                    ? "bg-[var(--alttab)] text-white"
-                    : "bg-[var(--surface)] text-[var(--muted-strong)]"
-                }`}
-              >
-                Altos elos
-              </button>
+          {profile ? (
+            <div className="space-y-1">
+              <p className="data-label">Como {champ.name} escala</p>
+              <ul className="space-y-0.5 text-[12px] leading-snug text-[var(--muted-strong)]">
+                {profile.summary.map((line) => (
+                  <li key={line}>{line}</li>
+                ))}
+              </ul>
             </div>
-            {metaBand === "PEER" ? (
-              <div className="flex flex-wrap gap-2">
-                <label className="text-[11px]">
-                  <span className="data-label">Tier</span>
-                  <select
-                    className="mt-1 block rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-xs"
-                    value={metaTier}
-                    onChange={(e) => setMetaTier(e.target.value as RankedTier)}
+          ) : null}
+
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <p className="data-label">Gerar build</p>
+            <div className="grid grid-cols-3 gap-1.5">
+              {GEN_ARCHETYPES.map((a) => {
+                const g = generated?.[a];
+                const id = `gen:${a}`;
+                const active = selected?.id === id;
+                return (
+                  <button
+                    key={a}
+                    type="button"
+                    disabled={!g?.items.length}
+                    title={GEN_ARCHETYPE_HINT[a]}
+                    onClick={() =>
+                      g &&
+                      applyBuild({
+                        id,
+                        label: `Gerada: ${GEN_ARCHETYPE_LABEL[a]}`,
+                        items: g.items,
+                      })
+                    }
+                    className={`rounded-[var(--radius)] px-2 py-2 text-sm font-semibold transition disabled:opacity-40 ${
+                      active
+                        ? "bg-[var(--alttab)] text-white"
+                        : "bg-[var(--surface-2)] text-[var(--foreground)] ring-1 ring-[var(--border)] hover:ring-[var(--border-strong)]"
+                    }`}
                   >
-                    {META_TIERS.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.label}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {needsDivision ? (
-                  <label className="text-[11px]">
-                    <span className="data-label">Divisão</span>
-                    <select
-                      className="mt-1 block rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-2 py-1.5 text-xs"
-                      value={metaDivision}
-                      onChange={(e) =>
-                        setMetaDivision(e.target.value as RankedDivision)
-                      }
-                    >
-                      {META_DIVISIONS.map((d) => (
-                        <option key={d} value={d}>
-                          {d}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
+                    {GEN_ARCHETYPE_LABEL[a]}
+                  </button>
+                );
+              })}
+            </div>
+            {selectedGenerated ? (
+              <div className="space-y-1.5">
+                <ol className="space-y-1">
+                  {selectedGenerated.picks.map((p) => {
+                    const it = itemById.get(p.itemId);
+                    if (!it) return null;
+                    return (
+                      <li key={p.itemId} className="flex items-center gap-2">
+                        <Image
+                          src={itemIconUrl(ddragonVersion, it.id)}
+                          alt=""
+                          width={24}
+                          height={24}
+                          className="rounded ring-1 ring-[var(--border)]"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--foreground)]">
+                          {it.name}
+                        </span>
+                        <span className="shrink-0 text-[11px] text-[var(--muted)]">
+                          {p.reasons.join(", ")}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ol>
+                {selectedGenerated.notes.map((n) => (
+                  <p key={n} className="text-[11px] leading-snug text-[var(--muted)]">
+                    {n}
+                  </p>
+                ))}
               </div>
-            ) : null}
-            <Button
-              type="button"
-              size="sm"
-              variant="secondary"
-              disabled={fetchingMeta}
-              onClick={() => void generateMeta()}
-            >
-              {fetchingMeta ? "Gerando meta…" : "Gerar meta"}
-            </Button>
-            {metaMsg ? (
-              <p className="text-[11px] text-[var(--muted-strong)]">{metaMsg}</p>
             ) : (
-              <p className="text-[10px] text-[var(--muted)]">
-                {metaInfo?.present
-                  ? `Cache ${metaInfo.band} · ${metaInfo.sampleGames}j`
-                  : "Sem cache neste filtro"}
+              <p className="text-[11px] text-[var(--muted)]">
+                Monta 5 lendários + bota pelos stats que o campeão aproveita.
               </p>
             )}
           </div>
 
-          <div className="flex flex-wrap gap-1">
-            <button
-              type="button"
-              onClick={() => setFilter("all")}
-              className={`rounded-[var(--radius)] px-2.5 py-1 text-[11px] font-medium ${
-                filter === "all"
-                  ? "bg-[var(--alttab)] text-white"
-                  : "bg-[var(--surface-2)] text-[var(--muted-strong)]"
-              }`}
-            >
-              Todas
-            </button>
-            {ARCHETYPES.map((a) => (
-              <button
-                key={a.id}
-                type="button"
-                onClick={() => setFilter(a.id)}
-                className={`rounded-[var(--radius)] px-2.5 py-1 text-[11px] font-medium ${
-                  filter === a.id
-                    ? "bg-[var(--alttab)] text-white"
-                    : "bg-[var(--surface-2)] text-[var(--muted-strong)]"
-                }`}
-              >
-                {a.label}
-              </button>
-            ))}
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="data-label">Seu histórico</p>
+              {personal ? (
+                <span className="text-[11px] tabular text-[var(--muted)]">
+                  {personal.formedGames} de {personal.totalGames} jogos com build
+                </span>
+              ) : null}
+            </div>
+            {loadingRec ? null : !personal || personal.totalGames === 0 ? (
+              <p className="text-[11px] text-[var(--muted)]">
+                Nenhuma partida sua com {champ.name} na fila do perfil.
+              </p>
+            ) : (
+              <>
+                {typicalCandidate ? (
+                  <button
+                    type="button"
+                    onClick={() => applyBuild(typicalCandidate)}
+                    className={`w-full rounded-[var(--radius)] border px-2.5 py-2 text-left transition ${
+                      selected?.id === typicalCandidate.id
+                        ? "border-[var(--alttab)] bg-[var(--alttab)]/10"
+                        : "border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <p className="text-sm font-medium text-[var(--foreground)]">
+                      Sua build típica
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {typicalCandidate.items.map((id) => (
+                        <Image
+                          key={id}
+                          src={itemIconUrl(ddragonVersion, id)}
+                          alt={itemById.get(id)?.name ?? ""}
+                          width={26}
+                          height={26}
+                          className="rounded ring-1 ring-[var(--border)]"
+                        />
+                      ))}
+                    </div>
+                  </button>
+                ) : null}
+                {personal.items.length ? (
+                  <ul className="space-y-1">
+                    {personal.items.slice(0, 8).map((s) => {
+                      const it = itemById.get(s.itemId);
+                      if (!it) return null;
+                      return (
+                        <li
+                          key={s.itemId}
+                          className="flex items-center gap-2 text-[12px]"
+                        >
+                          <Image
+                            src={itemIconUrl(ddragonVersion, s.itemId)}
+                            alt=""
+                            width={22}
+                            height={22}
+                            className="rounded ring-1 ring-[var(--border)]"
+                          />
+                          <span className="min-w-0 flex-1 truncate text-[var(--foreground)]">
+                            {it.name}
+                          </span>
+                          <span className="shrink-0 tabular text-[var(--muted-strong)]">
+                            {Math.round(s.pickRate * 100)}%
+                          </span>
+                          <span className="w-16 shrink-0 text-right tabular text-[var(--muted)]">
+                            {s.wr != null
+                              ? `${Math.round(s.wr * 100)}% WR`
+                              : `${s.games}j`}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : null}
+                <p className="text-[11px] leading-snug text-[var(--muted)]">
+                  % = em quantas partidas você fechou o item. WR só com 8+ jogos.
+                </p>
+                {personal.notes.map((n) => (
+                  <p key={n} className="text-[11px] leading-snug text-[var(--muted)]">
+                    {n}
+                  </p>
+                ))}
+              </>
+            )}
           </div>
 
-          {loadError && !visibleCandidates.length ? (
-            <p className="text-xs text-[var(--muted-strong)]">{loadError}</p>
-          ) : null}
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <div className="flex items-baseline justify-between gap-2">
+              <p className="data-label">Comunidade</p>
+              {communitySummary && communitySummary.formedGames > 0 ? (
+                <span className="text-[11px] tabular text-[var(--muted)]">
+                  {communitySummary.formedGames} jogos
+                  {communitySummary.patches.length
+                    ? ` · patch ${communitySummary.patches.join("+")}`
+                    : ""}
+                </span>
+              ) : null}
+            </div>
+            {communityBands.length > 1 ? (
+              <div className="flex flex-wrap gap-1">
+                {communityBands.map((b) => (
+                  <button
+                    key={b.key}
+                    type="button"
+                    onClick={() => setCommunityBand(b.key)}
+                    className={`rounded-[var(--radius)] px-2.5 py-1 text-[11px] font-medium ${
+                      activeCommunityBand === b.key
+                        ? "bg-[var(--alttab)] text-white"
+                        : "bg-[var(--surface-2)] text-[var(--muted-strong)]"
+                    }`}
+                  >
+                    {b.label}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            {loadingRec ? null : !communitySummary ||
+              communitySummary.items.length === 0 ? (
+              <>
+                {(communitySummary?.notes.length
+                  ? communitySummary.notes
+                  : ["Ainda sem jogos de outros jogadores com este campeão."]
+                ).map((n) => (
+                  <p key={n} className="text-[11px] leading-snug text-[var(--muted)]">
+                    {n}
+                  </p>
+                ))}
+                {community?.crawler ? (
+                  <p className="text-[10px] leading-snug text-[var(--muted)]">
+                    {community.crawler.running
+                      ? `Coletor ativo: ${community.crawler.matchesIngested} partidas da Riot + ${community.crawler.localMatchesIngested} suas nesta sessão${
+                          community.crawler.paused
+                            ? ` · pausado (${community.crawler.paused})`
+                            : ""
+                        }.`
+                      : "Coletor desligado (COMMUNITY_CRAWLER=off)."}
+                  </p>
+                ) : null}
+              </>
+            ) : (
+              <>
+                {communityCandidate ? (
+                  <button
+                    type="button"
+                    onClick={() => applyBuild(communityCandidate)}
+                    className={`w-full rounded-[var(--radius)] border px-2.5 py-2 text-left transition ${
+                      selected?.id === communityCandidate.id
+                        ? "border-[var(--alttab)] bg-[var(--alttab)]/10"
+                        : "border-[var(--border)] bg-[var(--surface-2)] hover:border-[var(--border-strong)]"
+                    }`}
+                  >
+                    <p className="text-sm font-medium text-[var(--foreground)]">
+                      Build típica · {bandLabel(communitySummary.band)}
+                    </p>
+                    <div className="mt-1.5 flex flex-wrap gap-1">
+                      {communityCandidate.items.map((id) => (
+                        <Image
+                          key={id}
+                          src={itemIconUrl(ddragonVersion, id)}
+                          alt={itemById.get(id)?.name ?? ""}
+                          width={26}
+                          height={26}
+                          className="rounded ring-1 ring-[var(--border)]"
+                        />
+                      ))}
+                    </div>
+                  </button>
+                ) : null}
+                <div className="flex justify-end gap-2 text-[10px] uppercase tracking-wide text-[var(--muted)]">
+                  <span>Comun.</span>
+                  <span className="w-12 text-right">Você</span>
+                </div>
+                <ul className="space-y-1">
+                  {communitySummary.items.slice(0, 8).map((s) => {
+                    const it = itemById.get(s.itemId);
+                    if (!it) return null;
+                    const mine = personalRate.get(s.itemId);
+                    return (
+                      <li key={s.itemId} className="flex items-center gap-2 text-[12px]">
+                        <Image
+                          src={itemIconUrl(ddragonVersion, s.itemId)}
+                          alt=""
+                          width={22}
+                          height={22}
+                          className="rounded ring-1 ring-[var(--border)]"
+                        />
+                        <span className="min-w-0 flex-1 truncate text-[var(--foreground)]">
+                          {it.name}
+                        </span>
+                        <span className="shrink-0 tabular text-[var(--muted-strong)]">
+                          {Math.round(s.pickRate * 100)}%
+                        </span>
+                        <span className="w-12 shrink-0 text-right tabular text-[var(--muted)]">
+                          {mine != null ? `${Math.round(mine * 100)}%` : "—"}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+                {gaps.theyBuild.length || gaps.youBuild.length ? (
+                  <div className="space-y-1 rounded-[var(--radius)] bg-[var(--surface-2)] p-2 text-[11px] leading-snug">
+                    {gaps.theyBuild.length ? (
+                      <p className="text-[var(--foreground)]">
+                        <span className="font-semibold">Eles fecham, você quase não:</span>{" "}
+                        {gaps.theyBuild
+                          .map((g) => `${itemById.get(g.itemId)?.name} (${g.them}% vs ${g.you}%)`)
+                          .join(", ")}
+                      </p>
+                    ) : null}
+                    {gaps.youBuild.length ? (
+                      <p className="text-[var(--foreground)]">
+                        <span className="font-semibold">Você fecha, eles quase não:</span>{" "}
+                        {gaps.youBuild
+                          .map((g) => `${itemById.get(g.itemId)?.name} (${g.you}% vs ${g.them}%)`)
+                          .join(", ")}
+                      </p>
+                    ) : null}
+                  </div>
+                ) : null}
+                <p className="text-[11px] leading-snug text-[var(--muted)]">
+                  % = em quantas partidas com build formada o item foi fechado
+                  {communitySummary.role ? ` (${communitySummary.role.toLowerCase()})` : ""}.
+                </p>
+                {communitySummary.notes.map((n) => (
+                  <p key={n} className="text-[11px] leading-snug text-[var(--muted)]">
+                    {n}
+                  </p>
+                ))}
+              </>
+            )}
+          </div>
 
-          <ul className="max-h-[32rem] space-y-2 overflow-y-auto pr-0.5">
-            {visibleCandidates.map((b) => {
-              const active = selectedId === b.id;
+          <div className="space-y-2 border-t border-[var(--border)] pt-3">
+            <p className="data-label">Contra um laner</p>
+            <ChampionPicker
+              champions={champions.filter((c) => c.id !== championId)}
+              value={matchupEnemyId}
+              onChange={setMatchupEnemyId}
+              ddragonVersion={ddragonVersion}
+              idToKey={idToKey}
+              allowClear
+              placeholder="Escolher inimigo"
+              label="Contra um laner"
+            />
+            {matchupEnemyId != null ? (
+              <MatchupCommunity
+                championId={championId}
+                enemyId={matchupEnemyId}
+                enemyName={
+                  champions.find((c) => c.id === matchupEnemyId)?.name ?? "inimigo"
+                }
+                role={personal?.role ?? communitySummary?.role ?? null}
+                ddragonVersion={ddragonVersion}
+                itemById={itemById}
+                generalPickRate={
+                  communitySummary?.items.length
+                    ? new Map(communitySummary.items.map((s) => [s.itemId, s.pickRate]))
+                    : undefined
+                }
+                useLabel="Aplicar"
+                onUse={(ids) =>
+                  applyBuild({
+                    id: `vs:${matchupEnemyId}`,
+                    label: `Comunidade vs ${
+                      champions.find((c) => c.id === matchupEnemyId)?.name ?? "inimigo"
+                    }`,
+                    items: ids,
+                  })
+                }
+              />
+            ) : (
+              <p className="text-[11px] leading-snug text-[var(--muted)]">
+                Mostra o que outros jogadores fecham com este campeão contra o
+                laner escolhido.
+              </p>
+            )}
+          </div>
+
+          {otherCandidates.length ? (
+            <p className="border-t border-[var(--border)] pt-3 data-label">
+              Referências e Arsenal
+            </p>
+          ) : null}
+          <ul className="max-h-[28rem] space-y-2 overflow-y-auto pr-0.5">
+            {otherCandidates.map((b) => {
+              const active = selected?.id === b.id;
               return (
                 <li key={b.id}>
                   <button
@@ -672,17 +972,17 @@ export function BuildCalculatorPanel({
             />
             <div className="min-w-0 flex-1">
               <p className="data-label">Campeão</p>
-              <select
-                className="mt-1 w-full max-w-xs rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-base font-semibold text-[var(--foreground)]"
-                value={championId}
-                onChange={(e) => setChampionId(Number(e.target.value))}
-              >
-                {champions.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              <div className="mt-1">
+                <ChampionPicker
+                  champions={champions}
+                  value={championId}
+                  onChange={(id) => id != null && setChampionId(id)}
+                  ddragonVersion={ddragonVersion}
+                  idToKey={idToKey}
+                  pinnedIds={pinnedChampionIds}
+                  size="lg"
+                />
+              </div>
               <div className="mt-2 flex flex-wrap items-center gap-3">
                 <label className="text-xs text-[var(--muted-strong)]">
                   Nível{" "}
@@ -742,15 +1042,66 @@ export function BuildCalculatorPanel({
           {copyMsg ? (
             <p className="text-xs text-[var(--success)]">{copyMsg}</p>
           ) : null}
-          {selectedBuild ? (
-            <p className="text-[11px] text-[var(--muted-strong)]">
-              Base: {selectedBuild.label}
-            </p>
-          ) : (
-            <p className="text-[11px] text-[var(--muted)]">
-              Selecione uma build à esquerda para preencher os slots.
-            </p>
-          )}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-[var(--radius)] bg-[var(--surface-2)] px-3 py-2 ring-1 ring-[var(--border)]">
+            <div className="min-w-0 flex-1 text-[12px]">
+              <p className="text-[var(--foreground)]">
+                {selectedBuild ? selectedBuild.label : "Build manual"}
+                <span className="ml-2 tabular text-[var(--warn)]">
+                  {goldTotal.toLocaleString("pt-BR")} ouro
+                </span>
+              </p>
+              {baseline ? (
+                <p className="text-[var(--muted-strong)]">
+                  Comparando com: {baseline.label}
+                  <span className="ml-2 tabular">
+                    ({fmtDelta(goldTotal - baseGoldTotal) || "mesmo"} ouro)
+                  </span>
+                </p>
+              ) : (
+                <p className="text-[var(--muted)]">
+                  Fixe uma base e troque itens para ver o que muda em cada atributo.
+                </p>
+              )}
+            </div>
+            {baseline ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setBaseline(null)}
+              >
+                Parar comparação
+              </Button>
+            ) : null}
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={pinBaseline}
+              disabled={!filledIds.length}
+            >
+              {baseline ? "Usar atual como base" : "Fixar como base"}
+            </Button>
+          </div>
+          {baseline ? (
+            <div className="flex flex-wrap items-center gap-1">
+              <span className="mr-1 text-[11px] text-[var(--muted)]">Base:</span>
+              {baseline.items.map((id, idx) => (
+                <Image
+                  key={`base-${id}-${idx}`}
+                  src={itemIconUrl(ddragonVersion, id)}
+                  alt={itemById.get(id)?.name ?? ""}
+                  width={22}
+                  height={22}
+                  className={`rounded ring-1 ${
+                    filledIds.includes(id)
+                      ? "ring-[var(--border)] opacity-60"
+                      : "ring-[var(--danger)]"
+                  }`}
+                />
+              ))}
+            </div>
+          ) : null}
 
           {/* Atributos + itens lado a lado; skills em faixa larga abaixo */}
           <div className="grid gap-4 lg:grid-cols-[minmax(11rem,14rem)_minmax(0,1fr)] lg:items-start">
@@ -761,31 +1112,61 @@ export function BuildCalculatorPanel({
                 <ul className="space-y-1.5 text-sm tabular text-[var(--muted-strong)]">
                   {(
                     [
-                      ["HP", fmt(calc.totals.hp)],
-                      ["AD", fmt(calc.totals.ad, 1)],
-                      ["AP", fmt(calc.totals.ap, 0)],
-                      ["Armor", fmt(calc.totals.armor, 1)],
-                      ["MR", fmt(calc.totals.mr, 1)],
-                      ["AS", fmt(calc.totals.attackSpeed, 3)],
-                      ["Crit", `${fmt(calc.totals.crit * 100, 0)}%`],
-                      ["MS", fmt(calc.totals.moveSpeed, 0)],
-                      ["AH", fmt(calc.totals.abilityHaste, 0)],
+                      ["HP", calc.totals.hp, baseCalc?.totals.hp, 0],
+                      ["AD", calc.totals.ad, baseCalc?.totals.ad, 0],
+                      ["AP", calc.totals.ap, baseCalc?.totals.ap, 0],
+                      ["Armadura", calc.totals.armor, baseCalc?.totals.armor, 0],
+                      ["RM", calc.totals.mr, baseCalc?.totals.mr, 0],
+                      ["Vel. ataque", calc.totals.attackSpeed, baseCalc?.totals.attackSpeed, 2],
+                      ["Crítico %", calc.totals.crit * 100, baseCalc ? baseCalc.totals.crit * 100 : undefined, 0],
+                      ["Aceleração", calc.totals.abilityHaste, baseCalc?.totals.abilityHaste, 0],
+                      ["Letalidade", calc.totals.lethality, baseCalc?.totals.lethality, 0],
+                      ["Pen. mágica", calc.totals.magicPenFlat, baseCalc?.totals.magicPenFlat, 0],
+                      ["Vel. mov.", calc.totals.moveSpeed, baseCalc?.totals.moveSpeed, 0],
                     ] as const
-                  ).map(([label, value]) => (
-                    <li key={label} className="flex justify-between gap-2">
-                      <span>{label}</span>
-                      <span className="font-semibold text-[var(--foreground)]">
-                        {value}
-                      </span>
-                    </li>
-                  ))}
+                  ).map(([label, value, base, digits]) => {
+                    const delta = base != null ? fmtDelta(value - base, digits) : "";
+                    return (
+                      <li key={label} className="flex items-baseline gap-2">
+                        <span className="flex-1">{label}</span>
+                        {delta ? (
+                          <span
+                            className={`text-[11px] ${
+                              value > (base ?? 0)
+                                ? "text-[var(--success)]"
+                                : "text-[var(--danger)]"
+                            }`}
+                          >
+                            {delta}
+                          </span>
+                        ) : null}
+                        <span className="font-semibold text-[var(--foreground)]">
+                          {fmt(value, digits)}
+                        </span>
+                      </li>
+                    );
+                  })}
                   <li className="mt-2 border-t border-[var(--border)] pt-2">
-                    <p className="data-label">AA vs dummy</p>
+                    <p className="data-label">Ataque básico vs dummy</p>
                     <p className="mt-0.5 text-lg font-semibold text-[var(--foreground)]">
                       {fmt(calc.aaDpsPhysical, 0)}
                       <span className="ml-1 text-xs font-normal text-[var(--muted)]">
-                        DPS · {fmt(calc.aaDamagePerHit, 0)}/hit
+                        DPS
                       </span>
+                      {baseCalc ? (
+                        <span
+                          className={`ml-2 text-xs font-normal ${
+                            calc.aaDpsPhysical >= baseCalc.aaDpsPhysical
+                              ? "text-[var(--success)]"
+                              : "text-[var(--danger)]"
+                          }`}
+                        >
+                          {fmtDelta(calc.aaDpsPhysical - baseCalc.aaDpsPhysical)}
+                        </span>
+                      ) : null}
+                    </p>
+                    <p className="text-[11px] text-[var(--muted)]">
+                      {fmt(calc.aaDamagePerHit, 0)} por acerto
                     </p>
                   </li>
                 </ul>
@@ -845,7 +1226,7 @@ export function BuildCalculatorPanel({
                   })}
                 </div>
                 <p className="mt-1.5 text-[10px] text-[var(--muted)]">
-                  Clique troca · direito limpa · hover detalha
+                  Clique escolhe o slot · direito limpa · itens na Loja
                 </p>
               </div>
 
@@ -888,8 +1269,8 @@ export function BuildCalculatorPanel({
                   </>
                 ) : (
                   <p className="text-sm text-[var(--muted)]">
-                    Passe o mouse ou clique em um item da grade para ver ouro,
-                    stats e descrição ao lado.
+                    Passe o mouse num item (slot ou Loja) para ver ouro, stats
+                    e descrição aqui.
                   </p>
                 )}
               </div>
@@ -985,6 +1366,21 @@ export function BuildCalculatorPanel({
                               <span className="ml-1 text-xs font-normal text-[var(--muted)]">
                                 vs dummy
                               </span>
+                              {baseSkillBySlot.has(s.slot) ? (
+                                <span
+                                  className={`ml-2 text-xs font-medium ${
+                                    (s.totalMitigated ?? 0) >=
+                                    (baseSkillBySlot.get(s.slot) ?? 0)
+                                      ? "text-[var(--success)]"
+                                      : "text-[var(--danger)]"
+                                  }`}
+                                >
+                                  {fmtDelta(
+                                    (s.totalMitigated ?? 0) -
+                                      (baseSkillBySlot.get(s.slot) ?? 0),
+                                  )}
+                                </span>
+                              ) : null}
                             </p>
                           ) : (
                             <p className="mt-1 text-[11px] text-[var(--muted)]">
@@ -1057,48 +1453,6 @@ export function BuildCalculatorPanel({
             </div>
           ) : null}
 
-          {activeSlot != null ? (
-            <div className="rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] p-3">
-              <p className="data-label mb-2">
-                Trocar slot {activeSlot + 1}
-              </p>
-              <input
-                value={itemQuery}
-                onChange={(e) => setItemQuery(e.target.value)}
-                placeholder="Buscar item…"
-                className="mb-2 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-sm"
-              />
-              <div className="flex max-h-40 flex-wrap gap-1.5 overflow-y-auto">
-                <button
-                  type="button"
-                  className="rounded px-2 py-1 text-xs text-[var(--danger)]"
-                  onClick={() => setSlotItem(activeSlot, null)}
-                >
-                  Remover
-                </button>
-                {filteredItems.map((it) => (
-                  <button
-                    key={it.id}
-                    type="button"
-                    onClick={() => setSlotItem(activeSlot, it.id)}
-                    onMouseEnter={() => setHoverItemId(it.id)}
-                    onMouseLeave={() => setHoverItemId(null)}
-                    className="flex items-center gap-1 rounded bg-[var(--surface)] px-1.5 py-1 text-left text-xs hover:ring-1 hover:ring-[var(--border-strong)]"
-                  >
-                    <Image
-                      src={itemIconUrl(ddragonVersion, it.id)}
-                      alt=""
-                      width={24}
-                      height={24}
-                      className="rounded"
-                    />
-                    {it.name}
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : null}
-
           <p className="text-[10px] text-[var(--muted)]">
             Skills via Meraki (sem passivas de item). Salvar item set em{" "}
             <code className="text-[var(--muted-strong)]">
@@ -1106,6 +1460,107 @@ export function BuildCalculatorPanel({
             </code>
           </p>
         </div>
+
+        {/* Loja — sempre visível; 3ª coluna em telas largas */}
+        <aside className="space-y-2 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface)] p-3 shadow-[var(--shadow-sm)] lg:col-span-2 xl:sticky xl:top-4 xl:col-span-1 xl:max-h-[calc(100vh-2rem)] xl:self-start xl:overflow-hidden">
+          <div className="flex items-baseline justify-between gap-2">
+            <p className="data-label">Loja</p>
+            <span className="text-[11px] text-[var(--muted-strong)]">
+              {activeSlot != null
+                ? `Trocando slot ${activeSlot + 1}`
+                : slots.some((s) => s == null)
+                  ? `Entra no slot ${slots.findIndex((s) => s == null) + 1}`
+                  : "Clique num slot para trocar"}
+            </span>
+          </div>
+          <input
+            value={itemQuery}
+            onChange={(e) => setItemQuery(e.target.value)}
+            placeholder="Buscar item…"
+            aria-label="Buscar item"
+            className="w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-sm outline-none focus:border-[var(--alttab)]"
+          />
+          <div className="flex flex-wrap gap-1">
+            {SHOP_KINDS.map((k) => (
+              <button
+                key={k.id}
+                type="button"
+                onClick={() => setShopKind(k.id)}
+                className={`rounded-[var(--radius)] px-2 py-1 text-[11px] font-medium ${
+                  shopKind === k.id
+                    ? "bg-[var(--alttab)] text-white"
+                    : "bg-[var(--surface-2)] text-[var(--muted-strong)] ring-1 ring-[var(--border)]"
+                }`}
+              >
+                {k.label}
+              </button>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-1">
+            {SHOP_STATS.map((s) => (
+              <button
+                key={s.id}
+                type="button"
+                onClick={() => setShopStat(shopStat === s.id ? null : s.id)}
+                className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${
+                  shopStat === s.id
+                    ? "bg-[var(--foreground)] text-[var(--surface)]"
+                    : "text-[var(--muted-strong)] ring-1 ring-[var(--border)] hover:ring-[var(--border-strong)]"
+                }`}
+              >
+                {s.label}
+              </button>
+            ))}
+          </div>
+          {shopMsg ? (
+            <p className="text-[11px] text-[var(--warn)]">{shopMsg}</p>
+          ) : null}
+          {activeSlot != null && slots[activeSlot] != null ? (
+            <button
+              type="button"
+              onClick={() => setSlotItem(activeSlot, null)}
+              className="text-[11px] text-[var(--danger)] hover:underline"
+            >
+              Esvaziar slot {activeSlot + 1}
+            </button>
+          ) : null}
+          <ul
+            className="grid max-h-[26rem] grid-cols-5 gap-1 overflow-y-auto pr-0.5 sm:grid-cols-8 lg:grid-cols-10 xl:max-h-[calc(100vh-17rem)] xl:grid-cols-5"
+            onMouseLeave={() => setHoverItemId(null)}
+          >
+            {filteredItems.map((it) => {
+              const owned = filledIds.includes(it.id);
+              return (
+                <li key={it.id}>
+                  <button
+                    type="button"
+                    title={`${it.name} · ${it.gold.toLocaleString("pt-BR")} ouro`}
+                    aria-label={`${it.name}, ${it.gold} ouro${owned ? ", já na build" : ""}`}
+                    onClick={() => placeFromShop(it.id)}
+                    onMouseEnter={() => setHoverItemId(it.id)}
+                    className={`group flex w-full flex-col items-center rounded p-0.5 transition hover:bg-[var(--surface-2)] ${
+                      owned ? "opacity-40" : ""
+                    }`}
+                  >
+                    <Image
+                      src={itemIconUrl(ddragonVersion, it.id)}
+                      alt={it.name}
+                      width={44}
+                      height={44}
+                      className="rounded-sm ring-1 ring-[var(--border)] group-hover:ring-[var(--alttab)]"
+                    />
+                    <span className="mt-0.5 text-[10px] tabular text-[var(--warn)]">
+                      {it.gold}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          {filteredItems.length === 0 ? (
+            <p className="text-[11px] text-[var(--muted)]">Nenhum item com esse filtro.</p>
+          ) : null}
+        </aside>
       </div>
     </section>
   );

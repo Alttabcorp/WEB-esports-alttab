@@ -9,13 +9,8 @@ import {
   getDdragonVersion,
   getItemCatalog,
 } from "@/lib/ddragon";
-import {
-  findPlayerByPuuid,
-  getAppProfile,
-  getDayLpByQueue,
-  listSavedBuilds,
-} from "@/lib/db/persist";
-import type { RankedDivision, RankedTier } from "@/lib/riot/types";
+import { getAppProfile, listSavedBuilds } from "@/lib/db/persist";
+import { db } from "@/lib/db";
 
 export default async function BuildsPage() {
   const profile = await getAppProfile();
@@ -30,22 +25,18 @@ export default async function BuildsPage() {
   }
 
   const ddragonVersion = await getDdragonVersion();
-  const player = await findPlayerByPuuid(profile.puuid);
-  const [champions, items, builds, dayLp] = await Promise.all([
+  const [champions, items, builds, mostPlayed] = await Promise.all([
     getChampionStatsCatalog(ddragonVersion),
     getItemCatalog(ddragonVersion),
     listSavedBuilds(),
-    player
-      ? getDayLpByQueue(player.id, profile.puuid, {
-          prefer: profile.queue as "ranked" | "solo" | "flex" | "all",
-        })
-      : Promise.resolve(null),
+    db.playerMatch.groupBy({
+      by: ["championId"],
+      where: { playerId: profile.playerId },
+      _count: { championId: true },
+      orderBy: { _count: { championId: "desc" } },
+      take: 12,
+    }),
   ]);
-
-  const elo = dayLp?.solo?.current ?? dayLp?.active?.current ?? null;
-  const defaultTier = (elo?.tier?.toUpperCase() as RankedTier | undefined) ?? null;
-  const defaultDivision =
-    (elo?.rank?.toUpperCase() as RankedDivision | undefined) ?? null;
 
   const idToKey: Record<number, string> = {};
   for (const c of champions) idToKey[c.id] = c.key;
@@ -56,7 +47,7 @@ export default async function BuildsPage() {
   }));
 
   return (
-    <div className="mx-auto flex max-w-6xl flex-col gap-4 py-4 sm:py-8">
+    <div className="mx-auto flex max-w-[96rem] flex-col gap-4 py-4 sm:py-8">
       <Link
         href="/"
         className="w-fit text-sm text-[var(--alttab-soft)] hover:underline"
@@ -95,9 +86,8 @@ export default async function BuildsPage() {
               items={items}
               ddragonVersion={ddragonVersion}
               idToKey={idToKey}
-              platform={profile.platform}
-              defaultTier={defaultTier}
-              defaultDivision={defaultDivision}
+              defaultChampionId={mostPlayed[0]?.championId ?? null}
+              pinnedChampionIds={mostPlayed.map((m) => m.championId)}
             />
           }
         />

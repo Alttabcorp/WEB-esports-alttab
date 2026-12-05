@@ -7,6 +7,8 @@ import { itemIconUrl } from "@/lib/ddragon";
 import type { SavedChampionBuildView } from "@/lib/db/persist";
 import { ROLE_LABELS, type RoleKey } from "@/lib/stats/roles";
 import { ChampionIcon } from "./ChampionIcon";
+import { ChampionPicker } from "./ChampionPicker";
+import { MatchupCommunity } from "./MatchupCommunity";
 import { Button, Panel } from "@/components/ui";
 
 const ROLES: RoleKey[] = [
@@ -58,9 +60,10 @@ export function SavedBuildsManager({
   const [formRole, setFormRole] = useState<RoleKey>("UNKNOWN");
   const [formItems, setFormItems] = useState<number[]>([]);
   const [formEnemyId, setFormEnemyId] = useState<number | null>(null);
-  const [formEnemyQuery, setFormEnemyQuery] = useState("");
   const [formDefault, setFormDefault] = useState(false);
   const [formNotes, setFormNotes] = useState("");
+
+  const itemById = useMemo(() => new Map(items.map((i) => [i.id, i])), [items]);
 
   const selectedChamp =
     champions.find((c) => c.id === selectedId) ??
@@ -102,21 +105,12 @@ export function SavedBuildsManager({
     return pool.filter((i) => i.name.toLowerCase().includes(q)).slice(0, 48);
   }, [items, itemQuery]);
 
-  const enemyOptions = useMemo(() => {
-    const q = formEnemyQuery.trim().toLowerCase();
-    if (!q) return [];
-    return champions
-      .filter((c) => c.name.toLowerCase().includes(q))
-      .slice(0, 12);
-  }, [champions, formEnemyQuery]);
-
   function resetForm() {
     setEditingId(null);
     setFormName("");
     setFormRole("UNKNOWN");
     setFormItems([]);
     setFormEnemyId(null);
-    setFormEnemyQuery("");
     setFormDefault(false);
     setFormNotes("");
     setItemQuery("");
@@ -128,7 +122,6 @@ export function SavedBuildsManager({
     setFormRole((b.role as RoleKey) || "UNKNOWN");
     setFormItems(b.items);
     setFormEnemyId(b.enemyChampionId);
-    setFormEnemyQuery(b.enemyChampionName ?? "");
     setFormDefault(b.isDefault);
     setFormNotes(b.notes ?? "");
   }
@@ -537,49 +530,18 @@ export function SavedBuildsManager({
                     Se o laner inimigo for este champ, o Coach prioriza esta
                     build e mostra “Usando build cadastrada: Vs …”.
                   </p>
-                  <input
-                    value={formEnemyQuery}
-                    onChange={(e) => {
-                      setFormEnemyQuery(e.target.value);
-                      setFormEnemyId(null);
-                    }}
-                    placeholder="Ex.: Zed"
-                    className="mt-1 w-full rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-sm outline-none focus:border-[var(--alttab)]"
-                  />
-                  {formEnemyId ? (
-                    <p className="mt-1 text-xs text-[var(--success)]">
-                      Vs{" "}
-                      {champions.find((c) => c.id === formEnemyId)?.name ??
-                        formEnemyId}
-                      <button
-                        type="button"
-                        className="ml-2 text-[var(--muted)] underline"
-                        onClick={() => {
-                          setFormEnemyId(null);
-                          setFormEnemyQuery("");
-                        }}
-                      >
-                        limpar
-                      </button>
-                    </p>
-                  ) : enemyOptions.length > 0 ? (
-                    <ul className="mt-1 max-h-28 space-y-0.5 overflow-auto">
-                      {enemyOptions.map((c) => (
-                        <li key={c.id}>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFormEnemyId(c.id);
-                              setFormEnemyQuery(c.name);
-                            }}
-                            className="text-xs text-[var(--alttab-soft)] hover:underline"
-                          >
-                            {c.name}
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  ) : null}
+                  <div className="mt-1">
+                    <ChampionPicker
+                      champions={champions}
+                      value={formEnemyId}
+                      onChange={setFormEnemyId}
+                      ddragonVersion={ddragonVersion}
+                      idToKey={idToKey}
+                      allowClear
+                      placeholder="Qualquer laner"
+                      label="Contra (opcional)"
+                    />
+                  </div>
                 </div>
                 <label className="flex items-center gap-2 pt-5 text-sm">
                   <input
@@ -590,6 +552,24 @@ export function SavedBuildsManager({
                   Build padrão deste campeão
                 </label>
               </div>
+
+              {formEnemyId != null ? (
+                <div className="rounded-[var(--radius)] border border-[var(--border)] p-3">
+                  <p className="data-label mb-2">Comunidade neste confronto</p>
+                  <MatchupCommunity
+                    championId={selectedChamp.id}
+                    enemyId={formEnemyId}
+                    enemyName={
+                      champions.find((c) => c.id === formEnemyId)?.name ?? "inimigo"
+                    }
+                    role={formRole === "UNKNOWN" ? null : formRole}
+                    ddragonVersion={ddragonVersion}
+                    itemById={itemById}
+                    onUse={(ids) => setFormItems(ids.slice(0, 6))}
+                    useLabel="Usar na ordem"
+                  />
+                </div>
+              ) : null}
 
               <label className="block text-sm">
                 <span className="data-label">Notas</span>
