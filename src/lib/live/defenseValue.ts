@@ -245,6 +245,25 @@ export function evaluateDefense(input: {
   };
 }
 
+/** Ganho de vida efetiva (fração) somando vida/armadura/RM aos seus atributos. */
+export function ehpGainFromStats(input: {
+  maxHealth: number;
+  armor: number;
+  magicResist: number;
+  mix: DefenseMix;
+  add: { hp: number; armor: number; mr: number };
+}): number {
+  const base = ehpFor(input.maxHealth, input.armor, input.magicResist, input.mix);
+  if (!(base > 0)) return 0;
+  const after = ehpFor(
+    input.maxHealth + input.add.hp,
+    input.armor + input.add.armor,
+    input.magicResist + input.add.mr,
+    input.mix,
+  );
+  return after / base - 1;
+}
+
 export type DefensiveBuy = {
   itemId: number;
   gold: number;

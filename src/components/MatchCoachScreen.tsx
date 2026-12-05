@@ -23,9 +23,11 @@ import {
 import {
   bestDefensiveBuys,
   combineThreats,
+  ehpGainFromStats,
   enemyThreat,
   evaluateDefense,
 } from "@/lib/live/defenseValue";
+import { planPurchase } from "@/lib/live/buyNow";
 import { guessLanerFromTags } from "@/lib/live/guessLanerTags";
 import { adaptBuildOrder } from "@/lib/live/itemAdapt";
 import { historyBuild, type ItemGame } from "@/lib/live/itemPath";
@@ -930,6 +932,43 @@ export function MatchCoachScreen({
     return { id: dynamicBuild.nextItemId, index: dynamicBuild.nextIndex };
   }, [dynamicBuild]);
 
+  const buyPlan = useMemo(() => {
+    if (!nextItem || !me || itemById.size === 0) return null;
+    const plan = planPurchase({
+      targetId: nextItem.id,
+      catalog: itemById,
+      inventory: me.items.map((it) => it.itemID),
+      gold: me.currentGold,
+    });
+    if (!plan) return null;
+    // Defesa pura só aparece como alternativa quando rende 1,5× a compra da build.
+    const def = ehpBalance?.buys[0];
+    let defensive: { itemId: number; gain: number; ratio: number } | null = null;
+    if (def && defenseMix && me.armor != null && me.magicResist != null && def.ehpGain >= 0.05) {
+      const add = { hp: 0, armor: 0, mr: 0 };
+      const ids = plan.closeNow ? [nextItem.id] : plan.buys.map((b) => b.itemId);
+      for (const id of ids) {
+        const s = itemById.get(id)?.stats;
+        if (!s) continue;
+        add.hp += s.hp;
+        add.armor += s.armor;
+        add.mr += s.mr;
+      }
+      const buildGain = ehpGainFromStats({
+        maxHealth: me.maxHealth,
+        armor: me.armor,
+        magicResist: me.magicResist,
+        mix: defenseMix,
+        add,
+      });
+      const ratio = buildGain > 0 ? def.ehpGain / buildGain : Infinity;
+      if (ratio >= 1.5 && !ids.includes(def.itemId)) {
+        defensive = { itemId: def.itemId, gain: def.ehpGain, ratio };
+      }
+    }
+    return { ...plan, defensive };
+  }, [nextItem, me, itemById, ehpBalance, defenseMix]);
+
   const enemyChampionIds = useMemo(() => {
     if (enemyTeam.length) {
       return enemyTeam
@@ -1659,17 +1698,55 @@ export function MatchCoachScreen({
                       ? dynamicBuild.reason
                       : `${sampleLabel(dynamicBuild.wr, dynamicBuild.games)} · ${dynamicBuild.reason}`}
                   </p>
-                  {me && itemById.get(nextItem.id) ? (
-                    <p className="text-sm tabular text-[var(--muted)]">
-                      {itemById.get(nextItem.id)!.gold.toLocaleString("pt-BR")} ouro ·{" "}
-                      {me.currentGold >= itemById.get(nextItem.id)!.gold ? (
-                        <span className="text-[var(--success)]">dá para fechar agora</span>
-                      ) : (
-                        `faltam ${Math.round(
-                          itemById.get(nextItem.id)!.gold - me.currentGold,
-                        ).toLocaleString("pt-BR")}`
-                      )}
-                    </p>
+                  {me && buyPlan ? (
+                    <div className="mt-1 space-y-1 text-sm tabular text-[var(--muted)]">
+                      <p>
+                        {buyPlan.remaining.toLocaleString("pt-BR")} ouro para fechar
+                        {buyPlan.remaining < (itemById.get(nextItem.id)?.gold ?? 0)
+                          ? " (já descontando seus componentes)"
+                          : ""}{" "}
+                        ·{" "}
+                        {buyPlan.closeNow ? (
+                          <span className="text-[var(--success)]">dá para fechar agora</span>
+                        ) : (
+                          `faltam ${Math.max(
+                            0,
+                            Math.round(buyPlan.remaining - me.currentGold),
+                          ).toLocaleString("pt-BR")}`
+                        )}
+                      </p>
+                      {!buyPlan.closeNow && buyPlan.buys.length ? (
+                        <p className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[var(--foreground)]">
+                          <span className="text-[var(--muted)]">Comprar agora:</span>
+                          {buyPlan.buys.map((b, i) => (
+                            <span key={`${b.itemId}-${i}`} className="inline-flex items-center gap-1.5">
+                              <Image
+                                src={itemIconUrl(ddragonVersion, b.itemId)}
+                                alt=""
+                                width={22}
+                                height={22}
+                                className="rounded ring-1 ring-[var(--border)]"
+                              />
+                              {itemById.get(b.itemId)?.name ?? b.itemId}
+                              <span className="text-[var(--muted-strong)]">
+                                {b.cost.toLocaleString("pt-BR")}
+                              </span>
+                            </span>
+                          ))}
+                        </p>
+                      ) : null}
+                      {buyPlan.defensive ? (
+                        <p className="text-[var(--warn)]">
+                          Morrendo muito?{" "}
+                          {itemById.get(buyPlan.defensive.itemId)?.name ?? buyPlan.defensive.itemId}{" "}
+                          dá +{Math.round(buyPlan.defensive.gain * 100)}% de vida efetiva
+                          {Number.isFinite(buyPlan.defensive.ratio)
+                            ? ` — ${buyPlan.defensive.ratio.toLocaleString("pt-BR", { maximumFractionDigits: 1 })}× o que a compra da build rende`
+                            : " — a compra da build não dá defesa"}
+                          .
+                        </p>
+                      ) : null}
+                    </div>
                   ) : null}
                 </div>
               </div>
