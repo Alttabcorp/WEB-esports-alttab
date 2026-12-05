@@ -147,7 +147,8 @@ describe("aggregatePlayerMatches", () => {
         keystone: 8005,
         subStyle: 8100,
         primaryPerkIds: [8005, 9111],
-        subPerkIds: [8139, 8135],
+        // Secundárias ordenadas por id: a Riot devolve em ordem variável.
+        subPerkIds: [8135, 8139],
         role: "MIDDLE",
       });
   });
