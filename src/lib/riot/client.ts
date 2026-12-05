@@ -78,6 +78,12 @@ class RiotClient {
     }
   }
 
+  /** Requisições feitas na janela local de 2 min (todas as origens). */
+  recentRequestCount(): number {
+    this.pruneLocalWindow(Date.now());
+    return this.recentRequestAts.length;
+  }
+
   private async throttle(): Promise<void> {
     await this.respectLocalTwoMinuteCap();
 
