@@ -505,25 +505,32 @@ export async function getDayLpSummaryForPlayer(
     queueType,
     sinceMs: 3 * 24 * 60 * 60_000,
   });
-  const matches = await getStoredMatchesForPlayer(playerId, {
-    count: 40,
-    queue: "ranked",
+  // Só conta partidas da mesma fila do snapshot (Solo ≠ Flex).
+  const rows = await db.playerMatch.findMany({
+    where: {
+      playerId,
+      player: { puuid },
+      match: {
+        queueId: queueId != null ? queueId : { in: QUEUE_IDS.ranked },
+      },
+    },
+    select: { win: true, match: { select: { gameCreation: true } } },
+    orderBy: { match: { gameCreation: "desc" } },
+    take: 40,
   });
-  const gamesToday = matches
-    .map((m) => {
-      const me = m.info.participants.find((p) => p.puuid === puuid);
-      if (!me) return null;
-      // Só conta partidas da mesma fila do snapshot (Solo ≠ Flex).
-      if (queueId != null && m.info.queueId !== queueId) return null;
-      return { win: me.win, createdAt: m.info.gameCreation };
-    })
-    .filter((g): g is { win: boolean; createdAt: number } => g != null);
+  const gamesToday = rows.map((r) => ({
+    win: r.win,
+    createdAt: Number(r.match.gameCreation),
+  }));
 
-  return computeDayLpSummary({
-    snapshots,
-    queueType,
-    gamesToday,
-  });
+  return {
+    ...computeDayLpSummary({
+      snapshots,
+      queueType,
+      gamesToday,
+    }),
+    lastGameAt: gamesToday[0]?.createdAt ?? null,
+  };
 }
 
 export type DayLpByQueue = {
@@ -536,24 +543,36 @@ export type DayLpByQueue = {
 export async function getDayLpByQueue(
   playerId: string,
   puuid: string,
-  options?: { prefer?: QueueFilter },
+  options?: {
+    prefer?: QueueFilter;
+    /** Consulta a partida ao vivo (spectator) para saber a fila atual. */
+    livePlatform?: PlatformRegion;
+  },
 ): Promise<DayLpByQueue> {
   const { FLEX_QUEUE, SOLO_QUEUE } = await import("@/lib/stats/lpLedger");
-  const [solo, flex] = await Promise.all([
+  const prefer = options?.prefer;
+  const explicit = prefer === "solo" || prefer === "flex";
+  const [solo, flex, liveQueue] = await Promise.all([
     getDayLpSummaryForPlayer(playerId, puuid, { queueType: SOLO_QUEUE }),
     getDayLpSummaryForPlayer(playerId, puuid, { queueType: FLEX_QUEUE }),
+    !explicit && options?.livePlatform
+      ? import("@/lib/live/currentQueue").then((m) =>
+          m.getLiveRankedQueueType(options.livePlatform!, puuid),
+        )
+      : Promise.resolve(null),
   ]);
-  const prefer = options?.prefer;
+  const lastToday = (s: typeof solo) =>
+    s.gamesToday > 0 ? (s.lastGameAt ?? 0) : -1;
   const active =
     prefer === "solo"
       ? solo
       : prefer === "flex"
         ? flex
-        : flex.gamesToday > solo.gamesToday
+        : liveQueue === FLEX_QUEUE
           ? flex
-          : solo.gamesToday > 0
+          : liveQueue === SOLO_QUEUE
             ? solo
-            : flex.gamesToday > 0
+            : lastToday(flex) > lastToday(solo)
               ? flex
               : solo;
   return { solo, flex, active };

@@ -7,6 +7,7 @@ import {
 import { queueFromSummary } from "@/lib/live/overlayFormat";
 import type { OverlayDayPayload } from "@/lib/live/overlayTypes";
 import { QUEUE_LABEL } from "@/lib/stats/lpLedger";
+import { isPlatformRegion } from "@/lib/riot/regions";
 import type { QueueFilter } from "@/lib/riot/types";
 
 /** Dados magros para Browser Source no OBS (poll). */
@@ -31,6 +32,9 @@ export async function GET() {
 
     const day = await getDayLpByQueue(player.id, profile.puuid, {
       prefer: queue,
+      livePlatform: isPlatformRegion(profile.platform)
+        ? profile.platform
+        : undefined,
     });
 
     const payload: OverlayDayPayload = {

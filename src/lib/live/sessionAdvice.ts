@@ -277,12 +277,15 @@ async function refreshRankSnapshot(
     });
     const profile = await getAppProfile();
     const prefer = (profile?.queue as "solo" | "flex" | "ranked") ?? "ranked";
-    return getDayLpByQueue(playerId, puuid, { prefer });
+    return getDayLpByQueue(playerId, puuid, { prefer, livePlatform: platform });
   } catch {
     try {
       const profile = await getAppProfile();
       const prefer = (profile?.queue as "solo" | "flex" | "ranked") ?? "ranked";
-      return getDayLpByQueue(playerId, puuid, { prefer });
+      return getDayLpByQueue(playerId, puuid, {
+        prefer,
+        livePlatform: platform,
+      });
     } catch {
       return null;
     }

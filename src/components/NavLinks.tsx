@@ -4,6 +4,7 @@ import {
   getAppProfile,
   getDayLpByQueue,
 } from "@/lib/db/persist";
+import { isPlatformRegion } from "@/lib/riot/regions";
 import type { QueueFilter } from "@/lib/riot/types";
 
 export async function NavLinks() {
@@ -21,6 +22,9 @@ export async function NavLinks() {
   try {
     dayLp = await getDayLpByQueue(profile.playerId, profile.puuid, {
       prefer: queue,
+      livePlatform: isPlatformRegion(profile.platform)
+        ? profile.platform
+        : undefined,
     });
   } catch {
     dayLp = null;

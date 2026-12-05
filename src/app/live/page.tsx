@@ -71,7 +71,12 @@ export default async function LivePage() {
   const preferredRole = (profile.preferredRole as RoleKey) || "MIDDLE";
   const player = await findPlayerByPuuid(profile.puuid);
   const dayLp = player
-    ? await getDayLpByQueue(player.id, profile.puuid, { prefer: queue })
+    ? await getDayLpByQueue(player.id, profile.puuid, {
+        prefer: queue,
+        livePlatform: isPlatformRegion(profile.platform)
+          ? profile.platform
+          : undefined,
+      })
     : null;
 
   const ddragonVersion = await getDdragonVersion();
