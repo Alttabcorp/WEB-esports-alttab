@@ -9,7 +9,12 @@ import {
 export type RankSnapLite = {
   ladderScore: number;
   createdAt: Date;
+  /** Vitórias + derrotas na fila — diz se o snapshot já contém a partida. */
+  games?: number;
 };
+
+/** A Riot atualiza o elo minutos depois do fim; snapshot nesse intervalo ainda é "antes". */
+const RANK_UPDATE_LAG_MS = 10 * 60_000;
 
 export type MatchLpRow = {
   matchId: string;
@@ -81,6 +86,7 @@ export function buildMatchLpLedger(input: {
   type Game = {
     matchId: string;
     createdAt: number;
+    endedAt: number;
     win: boolean;
     championId: number;
     championName: string;
@@ -94,6 +100,7 @@ export function buildMatchLpLedger(input: {
     games.push({
       matchId: match.metadata.matchId,
       createdAt: match.info.gameCreation,
+      endedAt: match.info.gameCreation + match.info.gameDuration * 1000,
       win: me.win,
       championId: me.championId,
       championName: me.championName,
@@ -108,17 +115,7 @@ export function buildMatchLpLedger(input: {
 
   const attributed = new Map<string, { lpDelta: number; source: "snapshot" | "estimate" }>();
 
-  for (let i = 1; i < snaps.length; i++) {
-    const prev = snaps[i - 1];
-    const cur = snaps[i];
-    const delta = cur.ladderScore - prev.ladderScore;
-    const t0 = prev.createdAt.getTime();
-    const t1 = cur.createdAt.getTime();
-    const windowGames = games.filter(
-      (g) => g.createdAt > t0 && g.createdAt <= t1,
-    );
-    if (!windowGames.length) continue;
-
+  const distribute = (windowGames: Game[], delta: number) => {
     // Reparte proporcional a win/loss esperados, depois normaliza para bater o delta.
     const weights = windowGames.map((g) =>
       g.win ? avgWin : -avgLoss,
@@ -137,6 +134,42 @@ export function buildMatchLpLedger(input: {
           source: "snapshot",
         });
       }
+    }
+  };
+
+  const withCounts = snaps.length > 1 && snaps.every((s) => s.games != null);
+  if (withCounts) {
+    // Só confia na janela quando o nº de partidas do snapshot bate com as partidas do banco.
+    const used = new Set<string>();
+    let groupStart = snaps[0].createdAt.getTime();
+    for (let i = 1; i < snaps.length; i++) {
+      const prev = snaps[i - 1];
+      const cur = snaps[i];
+      const added = cur.games! - prev.games!;
+      if (added === 0) continue;
+      const t1 = cur.createdAt.getTime();
+      const candidates = games.filter(
+        (g) =>
+          !used.has(g.matchId) &&
+          g.endedAt > groupStart - RANK_UPDATE_LAG_MS &&
+          g.endedAt <= t1,
+      );
+      for (const g of candidates) used.add(g.matchId);
+      if (added > 0 && candidates.length === added) {
+        distribute(candidates, cur.ladderScore - prev.ladderScore);
+      }
+      groupStart = t1;
+    }
+  } else {
+    for (let i = 1; i < snaps.length; i++) {
+      const prev = snaps[i - 1];
+      const cur = snaps[i];
+      const t0 = prev.createdAt.getTime();
+      const t1 = cur.createdAt.getTime();
+      const windowGames = games.filter(
+        (g) => g.endedAt > t0 && g.endedAt <= t1,
+      );
+      if (windowGames.length) distribute(windowGames, cur.ladderScore - prev.ladderScore);
     }
   }
 

@@ -60,12 +60,43 @@ describe("matchLpLedger", () => {
       ],
       snapshots: [
         { ladderScore: 1000, createdAt: new Date(t0) },
-        { ladderScore: 1020, createdAt: new Date(t0 + 200_000) },
+        { ladderScore: 1020, createdAt: new Date(t0 + 4_000_000) },
       ],
     });
     expect(insights.rows).toHaveLength(2);
     const sum = insights.rows.reduce((s, r) => s + r.lpDelta, 0);
     expect(Math.round(sum)).toBe(20);
     expect(insights.rows.every((r) => r.source === "snapshot")).toBe(true);
+  });
+
+  it("snapshot antes da Riot atualizar não zera a partida", () => {
+    const created = Date.parse("2026-12-05T02:38:32Z");
+    const end = created + 1800_000;
+    const insights = buildMatchLpLedger({
+      puuid: "me",
+      matches: [fakeMatch("m1", created, false)],
+      snapshots: [
+        { ladderScore: 1037, games: 141, createdAt: new Date(created - 3 * 60_000) },
+        { ladderScore: 1037, games: 141, createdAt: new Date(created + 20 * 60_000) },
+        // Depois do fim, mas a Riot ainda não contou a partida.
+        { ladderScore: 1037, games: 141, createdAt: new Date(end + 90_000) },
+        { ladderScore: 1015, games: 142, createdAt: new Date(end + 180_000) },
+      ],
+    });
+    expect(insights.rows[0]).toMatchObject({ lpDelta: -22, source: "snapshot" });
+  });
+
+  it("nº de partidas não bate com o banco: fica na estimativa", () => {
+    const t0 = Date.parse("2026-12-05T12:00:00Z");
+    const insights = buildMatchLpLedger({
+      puuid: "me",
+      matches: [fakeMatch("m1", t0, true)],
+      snapshots: [
+        { ladderScore: 1000, games: 10, createdAt: new Date(t0 - 60_000) },
+        // Duas partidas contadas, só uma no banco.
+        { ladderScore: 1040, games: 12, createdAt: new Date(t0 + 3_600_000) },
+      ],
+    });
+    expect(insights.rows[0].source).toBe("estimate");
   });
 });

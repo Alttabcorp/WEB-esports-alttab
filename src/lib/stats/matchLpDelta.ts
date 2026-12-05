@@ -43,7 +43,7 @@ export function estimateMatchLpDeltas(input: {
     if (matches.length === 0) continue;
     const snaps = input.snapshots
       .filter((s) => s.queueType === queueType)
-      .map((s) => ({ ladderScore: s.ladderScore, createdAt: s.createdAt }));
+      .map((s) => ({ ladderScore: s.ladderScore, createdAt: s.createdAt, games: s.games }));
     const ledger = buildMatchLpLedger({
       matches,
       puuid: input.puuid,

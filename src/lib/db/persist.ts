@@ -367,6 +367,7 @@ export async function listMatchHistory(
       queueType: s.queueType,
       ladderScore: s.ladderScore,
       createdAt: s.createdAt,
+      games: s.wins + s.losses,
     })),
   });
 

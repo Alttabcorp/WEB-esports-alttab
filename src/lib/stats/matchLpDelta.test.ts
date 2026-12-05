@@ -71,7 +71,7 @@ describe("estimateMatchLpDeltas", () => {
         {
           queueType: SOLO_QUEUE,
           ladderScore: 1018,
-          createdAt: new Date(t0 + 4000_000),
+          createdAt: new Date(t0 + 6000_000),
         },
         {
           queueType: FLEX_QUEUE,
@@ -81,7 +81,7 @@ describe("estimateMatchLpDeltas", () => {
         {
           queueType: FLEX_QUEUE,
           ladderScore: 510,
-          createdAt: new Date(t0 + 8000_000),
+          createdAt: new Date(t0 + 10_000_000),
         },
       ],
     });
