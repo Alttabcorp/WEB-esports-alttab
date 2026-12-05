@@ -5,6 +5,7 @@ import {
 } from "@/components/ObsUrlCopyList";
 import { ObsMasterySourceCard } from "@/components/ObsMasterySourceCard";
 import { ObsMascotSourceCard } from "@/components/ObsMascotSourceCard";
+import { ObsRecapSourceCard } from "@/components/ObsRecapSourceCard";
 import {
   findPlayerByPuuid,
   getAppProfile,
@@ -209,6 +210,7 @@ export default async function LivePage() {
               initialChampionId={initialMasteryId}
             />
             <ObsMascotSourceCard />
+            <ObsRecapSourceCard ddragonVersion={ddragonVersion} />
           </>
         }
       />

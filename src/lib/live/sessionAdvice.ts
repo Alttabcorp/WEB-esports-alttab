@@ -292,6 +292,17 @@ async function refreshRankSnapshot(
   }
 }
 
+/** Sincroniza a partida recém-acabada e o elo (usado também pelo resumo do OBS). */
+export async function syncAfterGame(
+  platform: PlatformRegion,
+  puuid: string,
+  playerId: string,
+): Promise<boolean> {
+  const sync = await trySyncLatestMatch(platform, puuid, playerId);
+  await refreshRankSnapshot(platform, puuid, playerId, { force: sync.synced });
+  return sync.synced;
+}
+
 export async function buildSessionAdvice(
   platform: PlatformRegion,
   puuid: string,

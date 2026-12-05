@@ -110,11 +110,36 @@ function ttlForPhase(phase: LivePhase): number {
   }
 }
 
+/** Última partida vista pela ponte — o resumo pós-jogo procura ela no banco. */
+export type LastSeenGame = {
+  startedAt: number;
+  lastSeenAt: number;
+  championName: string;
+};
+
+const LAST_GAME_TTL_S = 3 * 60 * 60;
+
+function lastGameKey(puuid: string): string {
+  return `lol:lastgame:${puuid}`;
+}
+
 export async function setLiveClientSnapshot(
   puuid: string,
   snapshot: LiveClientSnapshot,
 ): Promise<void> {
   await redisSetJson(liveKey(puuid), snapshot, ttlForPhase(snapshot.phase));
+  if (snapshot.phase === "inGame" && snapshot.game && snapshot.me) {
+    const last: LastSeenGame = {
+      startedAt: snapshot.receivedAt - snapshot.game.gameTime * 1000,
+      lastSeenAt: snapshot.receivedAt,
+      championName: snapshot.me.championName,
+    };
+    await redisSetJson(lastGameKey(puuid), last, LAST_GAME_TTL_S);
+  }
+}
+
+export async function getLastSeenGame(puuid: string): Promise<LastSeenGame | null> {
+  return redisGetJson<LastSeenGame>(lastGameKey(puuid));
 }
 
 export async function getLiveClientSnapshot(
