@@ -20,9 +20,11 @@ import {
   toBuildCandidate,
 } from "@/lib/live/dynamicBuild";
 import {
-  evaluateEhpBalance,
-  inferDamageAxisFromItemTags,
-} from "@/lib/live/ehpBalance";
+  bestDefensiveBuys,
+  combineThreats,
+  enemyThreat,
+  evaluateDefense,
+} from "@/lib/live/defenseValue";
 import { guessLanerFromTags } from "@/lib/live/guessLanerTags";
 import { adaptBuildOrder } from "@/lib/live/itemAdapt";
 import {
@@ -57,6 +59,8 @@ type Props = {
   itemCatalog?: ItemCatalogEntry[];
   /** Tags por championId (Fighter/Mage/…) para auto-laner. */
   championTags?: Record<number, string[]>;
+  /** Fração física 0–1 do dano por championId (DDragon info) — prior sem itens. */
+  championPhysical?: Record<number, number>;
   draftHref: string;
   prepHref?: string;
   timingHref?: string;
@@ -229,6 +233,7 @@ export function MatchCoachScreen({
   runeCatalog,
   itemCatalog = [],
   championTags = {},
+  championPhysical = {},
   draftHref,
   prepHref = "/",
   timingHref,
@@ -618,9 +623,12 @@ export function MatchCoachScreen({
   const myTeam = mySide
     ? (lcd?.players ?? []).filter((p) => p.team === mySide)
     : [];
-  const enemyTeam = mySide
-    ? (lcd?.players ?? []).filter((p) => p.team !== mySide)
-    : [];
+  const lcdPlayers = lcd?.players;
+  const enemyTeam = useMemo(
+    () =>
+      mySide ? (lcdPlayers ?? []).filter((p) => p.team !== mySide) : [],
+    [lcdPlayers, mySide],
+  );
 
   const autoDetectedLanerId = useMemo(() => {
     // Draft role → Spectator (histórico/tags no server) → tags locais → fallback.
@@ -715,28 +723,59 @@ export function MatchCoachScreen({
     return (laner?.items ?? []).map((it) => it.itemID).filter((id) => id > 0);
   }, [enemyTeam, enemyLanerId, champIdFromName]);
 
+  const itemById = useMemo(
+    () => new Map(itemCatalog.map((it) => [it.id, it])),
+    [itemCatalog],
+  );
+
+  // Time inimigo inteiro (não só o laner): tipo de dano pelos itens, com o
+  // perfil do campeão como prior enquanto ainda não há itens.
+  const defenseMix = useMemo(() => {
+    if (enemyTeam.length === 0) return null;
+    return combineThreats(
+      enemyTeam.map((p) => {
+        const id = champIdFromName(p.championName);
+        return enemyThreat(
+          {
+            championId: id,
+            level: p.level,
+            itemIds: p.items.map((it) => it.itemID),
+          },
+          itemById,
+          championPhysical[id] ?? 0.5,
+        );
+      }),
+    );
+  }, [enemyTeam, champIdFromName, itemById, championPhysical]);
+
   const ehpBalance = useMemo(() => {
     if (
       !me ||
+      !defenseMix ||
       me.armor == null ||
       me.magicResist == null ||
       me.maxHealth <= 0
     ) {
       return null;
     }
-    const tags = new Set<string>();
-    for (const id of enemyItemIds) {
-      const entry = itemCatalog.find((c) => c.id === id);
-      if (!entry) continue;
-      for (const t of entry.tags) tags.add(t);
-    }
-    return evaluateEhpBalance({
+    const evaluation = evaluateDefense({
       maxHealth: me.maxHealth,
       armor: me.armor,
       magicResist: me.magicResist,
-      axis: inferDamageAxisFromItemTags(tags),
+      mix: defenseMix,
     });
-  }, [me, enemyItemIds, itemCatalog]);
+    if (!evaluation) return null;
+    const buys = bestDefensiveBuys({
+      catalog: itemCatalog,
+      gold: me.currentGold,
+      maxHealth: me.maxHealth,
+      armor: me.armor,
+      magicResist: me.magicResist,
+      mix: defenseMix,
+      ownedIds,
+    });
+    return { ...evaluation, buys };
+  }, [me, defenseMix, itemCatalog, ownedIds]);
 
   const dynamicBuild = useMemo(() => {
     const pick = resolveDynamicBuild({
@@ -1497,11 +1536,32 @@ export function MatchCoachScreen({
             {ehpBalance ? (
               <p className="mt-4 rounded-[var(--radius)] border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-sm text-[var(--muted-strong)]">
                 {ehpBalance.tip}
-                {ehpBalance.axis === "mixed" ? (
-                  <span className="mt-1 block text-[11px] text-[var(--muted)]">
-                    Heurística sob dano misto — não substitui a build salva.
+                {ehpBalance.buys.length ? (
+                  <span className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1.5 text-[13px] text-[var(--foreground)]">
+                    <span className="text-[var(--muted)]">
+                      Com {Math.round(me?.currentGold ?? 0)} de ouro:
+                    </span>
+                    {ehpBalance.buys.map((b) => (
+                      <span key={b.itemId} className="inline-flex items-center gap-1.5">
+                        <Image
+                          src={itemIconUrl(ddragonVersion, b.itemId)}
+                          alt=""
+                          width={22}
+                          height={22}
+                          className="rounded ring-1 ring-[var(--border)]"
+                        />
+                        {itemById.get(b.itemId)?.name ?? b.itemId}
+                        <span className="tabular text-[var(--muted-strong)]">
+                          +{Math.round(b.ehpGain * 100)}% vida efetiva
+                        </span>
+                      </span>
+                    ))}
                   </span>
                 ) : null}
+                <span className="mt-1 block text-[11px] text-[var(--muted)]">
+                  Só vida e resistências — não conta passivas, escudos, cura nem
+                  dano verdadeiro. A build salva continua mandando no resto.
+                </span>
               </p>
             ) : null}
 

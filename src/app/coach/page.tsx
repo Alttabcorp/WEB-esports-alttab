@@ -9,6 +9,7 @@ import {
   getRuneCatalog,
 } from "@/lib/ddragon";
 import { encodeRiotId } from "@/lib/format";
+import { physicalPrior } from "@/lib/live/defenseValue";
 import { getAppProfile } from "@/lib/db/persist";
 import type { RoleKey } from "@/lib/stats/roles";
 
@@ -43,8 +44,10 @@ export default async function CoachPage() {
     keyToId[c.key] = c.id;
   }
   const championTags: Record<number, string[]> = {};
+  const championPhysical: Record<number, number> = {};
   for (const c of statsCatalog) {
     championTags[c.id] = c.tags;
+    championPhysical[c.id] = physicalPrior(c.info);
   }
 
   const slug = encodeRiotId(profile.gameName, profile.tagLine);
@@ -68,6 +71,7 @@ export default async function CoachPage() {
       runeCatalog={runeCatalog}
       itemCatalog={itemCatalog}
       championTags={championTags}
+      championPhysical={championPhysical}
       draftHref={draftHref}
       prepHref={prepHref}
       timingHref={timingHref}
