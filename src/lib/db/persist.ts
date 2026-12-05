@@ -1578,7 +1578,8 @@ export async function getReferenceInsightsForChampion(
         (id) => id > 0,
       );
       const fp = buildFingerprint(items);
-      if (fp !== "empty") {
+      // Remake/surrender cedo não forma build.
+      if (fp !== "empty" && match.info.gameDuration >= 15 * 60) {
         if (!builds.has(fp)) builds.set(fp, { items, games: 0, wins: 0 });
         const b = builds.get(fp)!;
         b.games += 1;

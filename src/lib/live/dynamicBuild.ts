@@ -1,5 +1,14 @@
 import { wilsonLowerBound, winRate } from "@/lib/stats/wilson";
 
+/** Abaixo disso WR é ruído — mostra só a contagem de jogos. */
+export const MIN_WR_GAMES = 8;
+
+/** "62% WR · 13j" com amostra; "3 jogos (amostra curta)" sem. */
+export function sampleLabel(wr: number, games: number): string {
+  if (games >= MIN_WR_GAMES) return `${Math.round(wr * 100)}% WR · ${games}j`;
+  return `${games} jogo${games === 1 ? "" : "s"} (amostra curta)`;
+}
+
 export type BuildCandidate = {
   items: number[];
   games: number;
@@ -172,11 +181,11 @@ export function resolveDynamicBuild(input: {
       label = `Usando build cadastrada: ${best.c.label}`;
     }
   } else if (best.c.source === "vs-laner") {
-    reasonParts.push("melhor WR vs este laner no seu histórico");
+    reasonParts.push("sua build mais usada vs este laner");
   } else if (best.c.source === "vs-comp") {
     reasonParts.push("build com overlap desta composição");
   } else {
-    reasonParts.push("sua build mais estável neste champ");
+    reasonParts.push("sua build mais usada neste champ");
   }
   if (best.overlap > 0) {
     reasonParts.push(`${best.overlap} item(ns) já no inventário`);

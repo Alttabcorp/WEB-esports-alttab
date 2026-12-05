@@ -16,6 +16,7 @@ import type { LiveGamePayload } from "@/lib/live/coach";
 import type { SavedChampionBuildView } from "@/lib/db/persist";
 import {
   resolveDynamicBuild,
+  sampleLabel,
   savedBuildToCandidate,
   toBuildCandidate,
 } from "@/lib/live/dynamicBuild";
@@ -200,9 +201,7 @@ function ItemRow({
     <div>
       <p className="data-label mb-2">
         {label}
-        {wr != null && games != null
-          ? ` · ${pct(wr)} WR (${games})`
-          : null}
+        {wr != null && games != null ? ` · ${sampleLabel(wr, games)}` : null}
       </p>
       <div className="flex flex-wrap gap-1.5">
         {items.map((id, idx) => (
@@ -715,13 +714,14 @@ export function MatchCoachScreen({
     return "laner";
   }, [enemyLanerId, idToKey]);
 
-  const enemyItemIds = useMemo(() => {
-    const laner =
-      enemyTeam.find(
-        (p) => champIdFromName(p.championName) === enemyLanerId,
-      ) ?? enemyTeam[0];
-    return (laner?.items ?? []).map((it) => it.itemID).filter((id) => id > 0);
-  }, [enemyTeam, enemyLanerId, champIdFromName]);
+  const enemyLoadouts = useMemo(
+    () =>
+      enemyTeam.map((p) => ({
+        championId: champIdFromName(p.championName),
+        itemIds: p.items.map((it) => it.itemID).filter((id) => id > 0),
+      })),
+    [enemyTeam, champIdFromName],
+  );
 
   const itemById = useMemo(
     () => new Map(itemCatalog.map((it) => [it.id, it])),
@@ -815,15 +815,16 @@ export function MatchCoachScreen({
     const preferPromoteTag = ehpBalance?.promoteTag ?? null;
     const canAdapt =
       itemCatalog.length > 0 &&
-      (enemyItemIds.length > 0 || preferPromoteTag != null);
+      (enemyLoadouts.length > 0 || preferPromoteTag != null);
     if (!canAdapt) return pick;
 
     const adapted = adaptBuildOrder({
       buildItems: pick.items,
       ownedIds,
-      enemyItemIds,
+      enemies: enemyLoadouts,
       catalog: itemCatalog,
       preferPromoteTag,
+      championName: (id) => champName(id) || "inimigo",
     });
     if (!adapted.adapted) return pick;
 
@@ -851,8 +852,9 @@ export function MatchCoachScreen({
     adapt?.vsCompBuild,
     savedBuilds,
     itemCatalog,
-    enemyItemIds,
+    enemyLoadouts,
     ehpBalance?.promoteTag,
+    champName,
   ]);
 
   const nextItem = useMemo(() => {
@@ -1579,7 +1581,7 @@ export function MatchCoachScreen({
                     Próximo item · vs {enemyLanerLabel}
                   </p>
                   <p className="mt-1 text-2xl font-semibold text-[var(--foreground)]">
-                    Slot {nextItem.index + 1}
+                    {itemById.get(nextItem.id)?.name ?? `Item ${nextItem.id}`}
                     <span className="ml-2 text-sm font-medium text-[var(--muted-strong)]">
                       · {dynamicBuild.label}
                     </span>
@@ -1587,11 +1589,18 @@ export function MatchCoachScreen({
                   <p className="mt-1 text-sm text-[var(--muted-strong)]">
                     {dynamicBuild.source === "saved"
                       ? dynamicBuild.reason
-                      : `${pct(dynamicBuild.wr)} WR · ${dynamicBuild.games}j · ${dynamicBuild.reason}`}
+                      : `${sampleLabel(dynamicBuild.wr, dynamicBuild.games)} · ${dynamicBuild.reason}`}
                   </p>
-                  {me ? (
-                    <p className="text-sm text-[var(--muted)]">
-                      {Math.round(me.currentGold)} ouro
+                  {me && itemById.get(nextItem.id) ? (
+                    <p className="text-sm tabular text-[var(--muted)]">
+                      {itemById.get(nextItem.id)!.gold.toLocaleString("pt-BR")} ouro ·{" "}
+                      {me.currentGold >= itemById.get(nextItem.id)!.gold ? (
+                        <span className="text-[var(--success)]">dá para fechar agora</span>
+                      ) : (
+                        `faltam ${Math.round(
+                          itemById.get(nextItem.id)!.gold - me.currentGold,
+                        ).toLocaleString("pt-BR")}`
+                      )}
                     </p>
                   ) : null}
                 </div>

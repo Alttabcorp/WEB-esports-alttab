@@ -85,6 +85,8 @@ export type LiveCoachTips = {
 };
 
 const MIN_LANER_SAMPLE = 2;
+/** Remake e surrender cedo não formam build — fora do histórico de itens. */
+const MIN_BUILD_GAME_SECONDS = 15 * 60;
 /** Plano: amostra mínima ~3 jogos vs composição soft. */
 const MIN_COMP_SAMPLE = 3;
 /** Soft: overlap ≥2 com amostra menor, ou overlap=1 com amostra ≥3. */
@@ -167,7 +169,7 @@ async function buildPersonalTips(
       (id) => id > 0,
     );
     const fp = buildFingerprint(items);
-    if (fp !== "empty") {
+    if (fp !== "empty" && match.info.gameDuration >= MIN_BUILD_GAME_SECONDS) {
       if (!builds.has(fp)) builds.set(fp, { items, games: 0, wins: 0 });
       const b = builds.get(fp)!;
       b.games += 1;
@@ -202,7 +204,7 @@ async function buildPersonalTips(
   const topBuildEntry = [...builds.entries()].sort((a, b) => {
     const wa = wilsonLowerBound(a[1].wins, a[1].games);
     const wb = wilsonLowerBound(b[1].wins, b[1].games);
-    return wb - wa || b[1].games - a[1].games;
+    return b[1].games - a[1].games || wb - wa;
   })[0];
   const topRuneEntry = [...runes.entries()].sort((a, b) => {
     const wa = wilsonLowerBound(a[1].wins, a[1].games);
@@ -478,10 +480,11 @@ export async function getLiveCoachPayload(
 function topBuildFromMap(
   builds: Map<string, { items: number[]; games: number; wins: number }>,
 ): LiveBuildTip | null {
+  // Mais jogada primeiro: com 2–3 jogos por build, ordenar por WR premia sorte.
   const entry = [...builds.entries()].sort((a, b) => {
     const wa = wilsonLowerBound(a[1].wins, a[1].games);
     const wb = wilsonLowerBound(b[1].wins, b[1].games);
-    return wb - wa || b[1].games - a[1].games;
+    return b[1].games - a[1].games || wb - wa;
   })[0];
   if (!entry || entry[1].games < 1) return null;
   return {
@@ -568,6 +571,7 @@ export async function buildAdaptTips(
   for (const match of matches) {
     const me = match.info.participants.find((p) => p.puuid === puuid);
     if (!me || me.championId !== myChampionId) continue;
+    if (match.info.gameDuration < MIN_BUILD_GAME_SECONDS) continue;
 
     const myRole = normalizeRole(me.teamPosition, me.individualPosition);
     const enemyParts = match.info.participants.filter(
