@@ -76,7 +76,21 @@ export type LiveClientSnapshot = {
     items: LiveClientItem[];
   } | null;
   players: LiveClientPlayer[];
-  recentEvents: { EventName: string; EventTime?: number }[];
+  recentEvents: LiveClientEvent[];
+};
+
+/** Evento do Live Client (`events.Events`), só os campos que usamos. */
+export type LiveClientEvent = {
+  EventID?: number;
+  EventName: string;
+  EventTime?: number;
+  KillerName?: string;
+  VictimName?: string;
+  Assisters?: string[];
+  KillStreak?: number;
+  /** GameEnd: "Win" | "Lose". */
+  Result?: string;
+  AcingTeam?: string;
 };
 
 function liveKey(puuid: string): string {
@@ -350,9 +364,16 @@ export function normalizeLiveClientPayload(input: {
       items: meItems.length ? meItems : mePlayer?.items ?? [],
     },
     players,
-    recentEvents: events.slice(-8).map((e) => ({
+    recentEvents: events.slice(-20).map((e) => ({
+      EventID: e.EventID != null ? Number(e.EventID) : undefined,
       EventName: String(e.EventName ?? "Event"),
       EventTime: e.EventTime != null ? Number(e.EventTime) : undefined,
+      KillerName: e.KillerName != null ? String(e.KillerName) : undefined,
+      VictimName: e.VictimName != null ? String(e.VictimName) : undefined,
+      Assisters: Array.isArray(e.Assisters) ? e.Assisters.map(String) : undefined,
+      KillStreak: e.KillStreak != null ? Number(e.KillStreak) : undefined,
+      Result: e.Result != null ? String(e.Result) : undefined,
+      AcingTeam: e.AcingTeam != null ? String(e.AcingTeam) : undefined,
     })),
   };
 }

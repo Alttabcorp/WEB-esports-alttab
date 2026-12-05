@@ -237,6 +237,12 @@ export function ObsMascotSourceCard() {
           Baixe o .glb no site, depois envie aqui. Máx. 40 MB. A URL do OBS não
           muda — só o modelo.
         </p>
+        <p className="text-[11px] text-[var(--muted)]">
+          Em partida, reage com 2–4 s de atraso: provoca no abate, dança no
+          multikill e na vitória, ri na assistência, forja enquanto você
+          renasce. A animação escolhida abaixo é a base. Para desligar, adicione{" "}
+          <span className="font-mono">&amp;react=0</span> à URL.
+        </p>
         {msg ? (
           <p className="text-[11px] text-[var(--muted-strong)]">{msg}</p>
         ) : null}
